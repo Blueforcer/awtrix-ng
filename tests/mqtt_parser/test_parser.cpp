@@ -123,12 +123,12 @@ void oversizedPackets() {
     fixture.receive(big);
     fixture.receive(publish("next", {'o', 'k'}));
     require(fixture.client.loop() && fixture.socket.active, "oversized packet disconnected");
-    require(callbacks == 0 && droppedTopic == "evcc/state" && droppedSize == big.size(), "oversized packet not dropped");
+    require(droppedTopic == "evcc/state" && droppedSize == big.size(), "oversized packet not dropped");
     if (qos1) require(fixture.socket.output == std::vector<uint8_t>({0x40, 2, 0, 7}), "dropped QoS1 not acknowledged");
     else require(fixture.socket.output.empty(), "dropped QoS0 acknowledged");
     require(fixture.client.loop() && fixture.client.connected(), "link lost after oversized packet");
     require(callbacks == 1 && receivedTopic == "next" && receivedPayload == std::vector<uint8_t>({'o', 'k'}),
-            "packet after oversized one lost");
+            "packet after oversized one lost, or the oversized one reached the callback");
     ++cases;
   }
 }
@@ -263,8 +263,11 @@ void chunkedReads() {
   ++cases;
 }
 
-// The reader never takes bytes of the next packet, so one packet in a chunk of several is
-// dispatched with the rest still waiting in the socket.
+// One loop() call works off a backlog in order, and the reader never takes bytes of the next packet
+// before the one in hand is dispatched.
+const Socket* batchSocket = nullptr;
+std::vector<size_t> leftAtCallback;
+
 void severalPackets() {
   Fixture fixture;
   const auto first = publish("one", {'1'});
@@ -275,15 +278,57 @@ void severalPackets() {
   fixture.client.setCallback([](char* topic, uint8_t* payload, unsigned int length) {
     message(topic, payload, length);
     received.push_back(topic);
+    leftAtCallback.push_back(batchSocket->input.size());
   });
-  received.clear();
-  require(fixture.client.loop() && received == std::vector<std::string>{"one"} &&
-          fixture.socket.input.size() == second.size() + pong.size() + third.size(), "read past the first packet");
-  for (int i = 0; i < 3; ++i) require(fixture.client.loop(), "later packet closed the link");
+  batchSocket = &fixture.socket;
+  received.clear(); leftAtCallback.clear();
+  require(fixture.client.loop(), "batch closed the link");
   require(received == std::vector<std::string>({"one", "two", "three"}) && fixture.socket.input.empty(),
-          "packets lost or reordered");
+          "batch not worked off in one call, in order");
+  require(leftAtCallback == std::vector<size_t>({second.size() + pong.size() + third.size(), pong.size() + third.size(), 0}),
+          "read past the packet being dispatched");
   require(receivedPayload == std::vector<uint8_t>(300, '3'), "last payload changed");
   require(fixture.socket.output == std::vector<uint8_t>({0x40, 2, 0, 7}), "QoS1 in a batch not acknowledged");
+  ++cases;
+}
+
+// A slow handler leaves the rest of a backlog for the next calls instead of holding up the loop.
+void backlogBudget() {
+  // Also with millis() wrapping around in the middle of the batch.
+  for (const unsigned long start : {0UL, ULONG_MAX - 2}) {
+    Fixture fixture;
+    testMillis = start;
+    for (int i = 0; i < 6; ++i) fixture.receive(publish("slow", {'x'}));
+    fixture.client.setCallback([](char* topic, uint8_t* payload, unsigned int length) {
+      message(topic, payload, length);
+      advance(4);
+    });
+    require(fixture.client.loop() && callbacks == 2, "backlog budget ignored");
+    for (int i = 0; i < 6 && callbacks < 6; ++i) require(fixture.client.loop(), "backlog closed the link");
+    require(callbacks == 6 && fixture.socket.input.empty(), "backlog lost");
+    testMillis = 0;
+    ++cases;
+  }
+}
+
+// A handler that disconnects ends the batch; the packets behind it are left unread.
+PubSubClient* quitter = nullptr;
+
+void disconnectInBatch() {
+  Fixture fixture;
+  const auto second = publish("two", {'2'});
+  fixture.receive(publish("one", {'1'}));
+  fixture.receive(second);
+  quitter = &fixture.client;
+  fixture.client.setCallback([](char* topic, uint8_t* payload, unsigned int length) {
+    message(topic, payload, length);
+    quitter->disconnect();
+  });
+  require(fixture.client.loop() && callbacks == 1 && receivedTopic == "one", "batch went on after a disconnect");
+  require(!fixture.socket.active && fixture.client.state() == MQTT_DISCONNECTED &&
+          fixture.socket.output == std::vector<uint8_t>({0xe0, 0x00}) && fixture.socket.input.size() == second.size(),
+          "disconnect from the handler changed");
+  require(!fixture.client.loop() && callbacks == 1, "disconnected client handled a packet");
   ++cases;
 }
 
@@ -358,7 +403,7 @@ void pingDuringPartialPacket() {
   fixture.socket.output.clear();
   fixture.socket.input.insert(fixture.socket.input.end(), packet.begin() + 100, packet.end());
   fixture.receive({0xd0, 0x00});
-  require(fixture.client.loop() && fixture.client.loop(), "PINGRESP closed the link");
+  require(fixture.client.loop(), "PINGRESP closed the link");
   require(callbacks == 1 && receivedPayload == payload && fixture.socket.input.empty(), "packet before PINGRESP changed");
   // An unanswered ping would now time the link out; an answered one sends the next ping.
   advance(1001);
@@ -822,6 +867,8 @@ int main() {
     everySplitPoint();
     chunkedReads();
     severalPackets();
+    backlogBudget();
+    disconnectInBatch();
     sendingDuringPartialPacket();
     stalledPackets();
     pingDuringPartialPacket();

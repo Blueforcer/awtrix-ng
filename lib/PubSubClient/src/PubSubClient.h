@@ -36,6 +36,12 @@
 #define MQTT_SOCKET_TIMEOUT 15
 #endif
 
+// MQTT_LOOP_MILLIS : loop() handles further packets that have already arrived until this many
+//  milliseconds have passed since it was called. It always handles at least one.
+#ifndef MQTT_LOOP_MILLIS
+#define MQTT_LOOP_MILLIS 5
+#endif
+
 // MQTT_MAX_TRANSFER_SIZE : limit how much data is passed to the network client
 //  in each write call. Needed for the Arduino Wifi Shield. Leave undefined to
 //  pass the entire MQTT packet in each write call.

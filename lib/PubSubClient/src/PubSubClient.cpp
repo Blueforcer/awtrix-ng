@@ -442,13 +442,18 @@ boolean PubSubClient::loop() {
                 pingOutstanding = true;
             }
         }
-        uint8_t llen;
-        const int32_t result = readPacket(&llen);
-        if (result < 0) {
-            // readPacket has closed the connection
-            return false;
-        }
-        if (result > 0) {
+        // A backlog is worked off within MQTT_LOOP_MILLIS, so the PINGRESP behind it is not left
+        // waiting until the keepalive runs out.
+        for (;;) {
+            uint8_t llen;
+            const int32_t result = readPacket(&llen);
+            if (result < 0) {
+                // readPacket has closed the connection
+                return false;
+            }
+            if (result == 0) {
+                break;
+            }
             const uint32_t len = result;
             uint16_t msgId = 0;
             uint8_t *payload;
@@ -484,6 +489,9 @@ boolean PubSubClient::loop() {
                 _client->write(pong,2);
             } else if (type == MQTTPINGRESP) {
                 pingOutstanding = false;
+            }
+            if (millis() - t >= MQTT_LOOP_MILLIS || _state != MQTT_CONNECTED) {
+                break;
             }
         }
         return true;

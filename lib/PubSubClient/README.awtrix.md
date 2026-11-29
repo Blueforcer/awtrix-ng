@@ -68,6 +68,14 @@ buffer, like `publish()`, and `publish_P()` a payload whose remaining length
 would need more than four bytes. `tests/mqtt_parser` feeds packets split at every
 byte, stalled, batched and interleaved with sends, on a test clock.
 
+Local patch `awtrix.5` lets one `loop()` call handle several packets that have
+already arrived, until `MQTT_LOOP_MILLIS` (5 ms) has passed; it always handles at
+least one. Upstream handled one per call, so traffic faster than the caller's
+loop built a backlog, and the PINGRESP waiting behind it could miss the
+keepalive. As upstream, the callback's topic and payload point into the receive
+buffer, so a callback must not call `loop()`: the inner call would overwrite them,
+and may now handle 5 ms of packets before returning.
+
 All ESP32, Linux and cross-build targets use this same local source.
 There is no additional receive buffer. `tests/mqtt_parser` exercises valid traffic
 and malformed packets against it, with AddressSanitizer/UndefinedBehaviorSanitizer
