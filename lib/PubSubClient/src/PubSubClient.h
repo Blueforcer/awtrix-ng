@@ -36,12 +36,20 @@
 #define MQTT_SOCKET_TIMEOUT 15
 #endif
 
+// MQTT_LOOP_MILLIS : loop() handles further packets that have already arrived until this many
+//  milliseconds have passed since it was called. It always handles at least one.
+#ifndef MQTT_LOOP_MILLIS
+#define MQTT_LOOP_MILLIS 5
+#endif
+
 // MQTT_MAX_TRANSFER_SIZE : limit how much data is passed to the network client
 //  in each write call. Needed for the Arduino Wifi Shield. Leave undefined to
 //  pass the entire MQTT packet in each write call.
 //#define MQTT_MAX_TRANSFER_SIZE 80
 
 // Possible values for client.state()
+// AWTRIX: a packet stopped arriving partway, for longer than the socket timeout.
+#define MQTT_READ_TIMEOUT           -5
 #define MQTT_CONNECTION_TIMEOUT     -4
 #define MQTT_CONNECTION_LOST        -3
 #define MQTT_CONNECT_FAILED         -2
@@ -99,13 +107,25 @@ private:
    MQTT_CALLBACK_SIGNATURE;
    void (*dropped)(const char*, uint32_t) = nullptr;
    uint32_t oversize = 0;
-   // A message larger than the buffer is read to its end and skipped up to this size; a larger
-   // one would hold up loop() for too long, so it closes the connection instead.
+   // A message larger than the buffer is read to its end and skipped up to this size; past it,
+   // reading that much unwanted data is not worth it, so the connection closes instead.
    uint32_t drainLimit = 65536;
-   uint32_t readPacket(uint8_t*);
-   uint32_t rejectPacket();
-   boolean readByte(uint8_t * result);
-   boolean readByte(uint8_t * result, uint16_t * index);
+   // An inbound packet is read across loop() calls as its bytes arrive. rxStored bytes of it are in
+   // buffer; rxHeader is the fixed header plus remaining-length size, 0 until that is complete.
+   uint16_t rxStored = 0;
+   uint8_t rxHeader = 0;
+   uint32_t rxRemaining = 0;
+   uint32_t rxBody = 0;
+   // PUBLISH: topic and packet ID bytes after the topic length, before the payload.
+   uint32_t rxSkip = 0;
+   unsigned long rxLastByte = 0;
+   // Outbound packets are built here, never in buffer, which may hold half an inbound one.
+   uint8_t* txBuffer = nullptr;
+   size_t txBufferSize = 0;
+   int32_t readPacket(uint8_t*);
+   int32_t rejectPacket(int state = MQTT_DISCONNECTED);
+   void resetPacket();
+   uint8_t* txSpace(size_t size);
    boolean write(uint8_t header, uint8_t* buf, uint16_t length);
    uint16_t writeString(const char* string, uint8_t* buf, uint16_t pos);
    // Build up the header ready to send

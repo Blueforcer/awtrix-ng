@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "../LogLines.h"
 #include "../support.h"
 
 namespace {
@@ -52,22 +53,24 @@ class Broker final : public Client {
     if (size && data[0] == 0x10) {
       ready_ = true;
       answerAt_ = fakeNow + answerDelayMs;
-      ack_[3] = returnCode;
+      input_ = {0x20, 0x02, 0x00, returnCode};
+      input_.resize(std::min<size_t>(ackBytes, input_.size()));
+      input_.insert(input_.end(), afterAck.begin(), afterAck.end());
       connectPacket.assign(data, data + size);
     }
     return size;
   }
   int available() override {
-    return ready_ && answers && fakeNow >= answerAt_ ? static_cast<int>(ack_.size() - offset_) : 0;
+    return ready_ && answers && fakeNow >= answerAt_ ? static_cast<int>(input_.size() - offset_) : 0;
   }
   int read() override { uint8_t value; return read(&value, 1) == 1 ? value : -1; }
   int read(uint8_t* out, size_t size) override {
     const auto count = std::min(size, static_cast<size_t>(available()));
-    std::memcpy(out, ack_.data() + offset_, count);
+    std::memcpy(out, input_.data() + offset_, count);
     offset_ += count;
     return static_cast<int>(count);
   }
-  int peek() override { return available() ? ack_[offset_] : -1; }
+  int peek() override { return available() ? input_[offset_] : -1; }
   void flush() override {}
   void stop() override { connected_ = false; }
   uint8_t connected() override { return connected_; }
@@ -76,11 +79,14 @@ class Broker final : public Client {
   unsigned attempts = 0;
   uint32_t answerDelayMs = 0;
   uint8_t returnCode = 0;
+  // How much of CONNACK is sent, and what follows it.
+  size_t ackBytes = 4;
+  std::vector<uint8_t> afterAck;
   std::vector<uint8_t> connectPacket;
   std::string peer;
   uint16_t peerPort = 0;
  private:
-  std::array<uint8_t, 4> ack_{0x20, 0x02, 0x00, 0x00};
+  std::vector<uint8_t> input_;
   uint32_t answerAt_ = 0;
   size_t offset_ = 0;
   bool ready_ = false, connected_ = false;
@@ -268,6 +274,25 @@ int main() {
               refused.link.client()->state() == code && refused.status.attempts == 1 &&
               refused.status.retryInMs > 0 && !refused.transport.broker.connected(),
           "CONNACK code " + std::to_string(code) + " maps to its error and backs off");
+  }
+  {
+    // A socket timeout of 0 rejects a partial packet at once, so a stall needs no waiting.
+    Rig stalled(base);
+    stalled.link.client()->setSocketTimeout(0);
+    stalled.transport.broker.ackBytes = 2;
+    check(!stalled.tick(1000) && stalled.status.error == LinkError::Timeout &&
+              stalled.link.client()->state() == MQTT_READ_TIMEOUT && stalled.status.attempts == 1,
+          "a CONNACK that stops halfway is a timeout");
+    Rig dropped(base);
+    dropped.transport.broker.afterAck = {0x30, 0x10, 0x00};
+    check(dropped.tick(1000), "connected before the stalled packet");
+    dropped.link.client()->setSocketTimeout(0);
+    const uint32_t mark = test::logMark();
+    dropped.transport.broker.afterAck.clear();
+    // The link reconnects in the same tick it notices the loss.
+    check(dropped.tick(1001) && dropped.tick(1002) && dropped.status.connects == 2 &&
+              test::logAfter(mark).find("lost (state -5)") != std::string::npos,
+          "a packet that stops halfway drops the link with its own state");
   }
   std::puts("mqtt link: network loss, refresh, backoff, pending handshake and CONNACK wait passed");
 }

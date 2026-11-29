@@ -14,8 +14,10 @@ namespace {
 // notify commands are the reason it is this big. Outbound payloads are streamed and unaffected.
 constexpr uint16_t kMqttBufferBytes = 8192;
 
-// PubSubClient blocks the whole loop while it waits for the rest of a packet, so keep it short.
-constexpr uint16_t kReadSeconds = 2;
+// A packet that stops arriving halfway is given up after this long without a new byte of it. The
+// loop keeps running while the rest is on its way, so a slow Wi-Fi retransmit is no reason to drop it.
+// It stays below the 15 s keepalive, so a stall shows as its own state, not as a missed PINGRESP.
+constexpr uint16_t kReadSeconds = 10;
 
 // CONNACK gets longer: a broker that checks the password against another service (the Home
 // Assistant Mosquitto add-on asks Home Assistant) can take several seconds to answer, and a
@@ -222,6 +224,7 @@ void MqttLink::noteFailure(uint32_t nowMs, LinkError why, int state) {
 LinkError MqttLink::mapState(int pubSubState) {
   switch (pubSubState) {
     case MQTT_CONNECTION_TIMEOUT:      return LinkError::Timeout;
+    case MQTT_READ_TIMEOUT:            return LinkError::Timeout;
     case MQTT_CONNECTION_LOST:         return LinkError::Lost;
     case MQTT_CONNECT_FAILED:          return LinkError::Refused;
     case MQTT_DISCONNECTED:            return LinkError::Refused;
