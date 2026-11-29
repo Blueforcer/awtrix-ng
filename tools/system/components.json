@@ -116,7 +116,7 @@
       "version": "1.1.0"
     },
     {
-      "files_sha256": "9e169657bce38727f1f0efcb87e66b7987e092438d60b118b9a40fd8af6d704f",
+      "files_sha256": "6f467f9ab84a57a1aefb607a4fe735e7290f0ee9f0cb60838b76525bf4c399b6",
       "id": "pubsubclient",
       "license": {
         "file": "LICENSES/MIT-PubSubClient.txt",
@@ -140,7 +140,7 @@
             "lib/PubSubClient/README.awtrix.md",
             "lib/PubSubClient/library.json"
           ],
-          "summary": "awtrix.1: inbound length validation before topic and packet-id access; awtrix.2: oversized PUBLISH drained and dropped, QoS1 still acknowledged; awtrix.3: connect split into beginConnect and a non-blocking pollConnect for CONNACK; documented in lib/PubSubClient/README.awtrix.md, which records the original file hashes"
+          "summary": "awtrix.1: inbound length validation before topic and packet-id access; awtrix.2: oversized PUBLISH drained and dropped, QoS1 still acknowledged; awtrix.3: connect split into beginConnect and a non-blocking pollConnect for CONNACK; awtrix.4: inbound packets read across loop() calls without blocking, outgoing packets built in a separate transmit buffer; documented in lib/PubSubClient/README.awtrix.md, which records the original file hashes"
         }
       ],
       "paths": [

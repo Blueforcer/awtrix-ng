@@ -160,6 +160,7 @@ PubSubClient::PubSubClient(const char* domain, uint16_t port, MQTT_CALLBACK_SIGN
 
 PubSubClient::~PubSubClient() {
   free(this->buffer);
+  free(this->txBuffer);
 }
 
 boolean PubSubClient::connect(const char *id) {
@@ -184,7 +185,9 @@ boolean PubSubClient::connect(const char *id, const char *user, const char *pass
             return false;
         }
         int result;
-        while ((result = pollConnect(millis()-lastInActivity >= ((int32_t) this->socketTimeout*1000UL))) == 0) {}
+        while ((result = pollConnect(millis()-lastInActivity >= ((int32_t) this->socketTimeout*1000UL))) == 0) {
+            yield();
+        }
         return result > 0;
     }
     return true;
@@ -209,6 +212,7 @@ boolean PubSubClient::beginConnect(const char *id, const char *user, const char 
     }
 
     nextMsgId = 1;
+    resetPacket();
     // Leave room in the buffer for header and variable length field
     uint16_t length = MQTT_MAX_HEADER_SIZE;
     unsigned int j;
@@ -271,16 +275,17 @@ boolean PubSubClient::beginConnect(const char *id, const char *user, const char 
 }
 
 int PubSubClient::pollConnect(boolean expired) {
-    if (!_client->available()) {
+    uint8_t llen;
+    const int32_t len = readPacket(&llen);
+    if (len == 0) {
         if (!expired) {
             return 0;
         }
+        resetPacket();
         _state = MQTT_CONNECTION_TIMEOUT;
         _client->stop();
         return -1;
     }
-    uint8_t llen;
-    uint32_t len = readPacket(&llen);
 
     if (len == 4) {
         if (buffer[3] == 0) {
@@ -296,107 +301,128 @@ int PubSubClient::pollConnect(boolean expired) {
     return -1;
 }
 
-// reads a byte into result
-boolean PubSubClient::readByte(uint8_t * result) {
-   uint32_t previousMillis = millis();
-   while(!_client->available()) {
-     yield();
-     uint32_t currentMillis = millis();
-     if(currentMillis - previousMillis >= ((int32_t) this->socketTimeout * 1000)){
-       return false;
-     }
-   }
-   *result = _client->read();
-   return true;
-}
-
-// reads a byte into result[*index] and increments index
-boolean PubSubClient::readByte(uint8_t * result, uint16_t * index){
-   uint16_t current_index = *index;
-   if (current_index >= this->bufferSize) return false;
-  uint8_t * write_address = &(result[current_index]);
-  if(readByte(write_address)){
-    *index = current_index + 1;
-    return true;
-  }
-  return false;
-}
-
 // AWTRIX security patch: a rejected/truncated frame must never be reused as the
 // beginning of another packet, or expose unchecked topic offsets to loop().
-uint32_t PubSubClient::rejectPacket() {
-    _state = MQTT_DISCONNECTED;
+int32_t PubSubClient::rejectPacket(int state) {
+    resetPacket();
+    _state = state;
     _client->stop();
-    return 0;
+    return -1;
 }
 
-uint32_t PubSubClient::readPacket(uint8_t* lengthLength) {
-    uint16_t len = 0;
-    this->oversize = 0;
-    if(!readByte(this->buffer, &len)) return rejectPacket();
-    bool isPublish = (this->buffer[0]&0xF0) == MQTTPUBLISH;
-    uint32_t multiplier = 1;
-    uint32_t length = 0;
-    uint8_t digit = 0;
-    uint32_t skip = 0;
-    uint32_t start = 0;
+void PubSubClient::resetPacket() {
+    rxStored = 0;
+    rxHeader = 0;
+    rxRemaining = rxBody = rxSkip = 0;
+}
 
-    do {
-        if (len == 5 || len >= this->bufferSize) {
-            // Invalid remaining length encoding - kill the connection
-            return rejectPacket();
-        }
-        if(!readByte(&digit)) return rejectPacket();
-        this->buffer[len++] = digit;
-        length += (digit & 127) * multiplier;
-        multiplier <<=7; //multiplier *= 128
-    } while ((digit & 128) != 0);
-    *lengthLength = len-1;
-    if (!this->stream && length > static_cast<uint32_t>(this->bufferSize - len) && length > this->drainLimit) {
-        if (dropped) dropped(nullptr, length + len);
-        return rejectPacket();
-    }
+// Reads what has arrived of the current packet, never waiting for more: its stored length once it is
+// complete, else 0, -1 once rejected or socketTimeout passes without a byte. Skipped packets are passed.
+int32_t PubSubClient::readPacket(uint8_t* lengthLength) {
+    const unsigned long now = millis();
+    for (;;) {
+        int ready;
+        while ((rxHeader == 0 || rxBody < rxRemaining) && (ready = _client->available()) > 0) {
+            if (rxHeader == 0) {
+                // Fixed header and remaining length, never past this packet: every packet has the
+                // type and at least one length byte, then one byte at a time.
+                uint8_t head[2];
+                const int got = _client->read(head, rxStored == 0 && ready >= 2 ? 2 : 1);
+                if (got <= 0) break;
+                rxLastByte = now;
+                for (int i = 0; i < got && rxHeader == 0; i++) {
+                    const uint8_t digit = head[i];
+                    if (rxStored > 0) rxRemaining |= static_cast<uint32_t>(digit & 127) << (7 * (rxStored - 1));
+                    this->buffer[rxStored++] = digit;
+                    if (rxStored == 1 || (digit & 128) != 0) {
+                        if (rxStored == 5 || rxStored >= this->bufferSize) {
+                            // Invalid remaining length encoding - kill the connection
+                            return rejectPacket();
+                        }
+                        continue;
+                    }
+                    rxHeader = rxStored;
+                }
+                if (rxHeader == 0) continue;
+                const bool isPublish = (this->buffer[0]&0xF0) == MQTTPUBLISH;
+                if (!this->stream && rxRemaining > static_cast<uint32_t>(this->bufferSize - rxStored) && rxRemaining > this->drainLimit) {
+                    if (dropped) dropped(nullptr, rxRemaining + rxStored);
+                    return rejectPacket();
+                }
+                if (isPublish) {
+                    const uint8_t qos = this->buffer[0] & 0x06;
+                    if (rxRemaining < 2 || qos > MQTTQOS1 || rxStored + 2u > this->bufferSize) return rejectPacket();
+                }
+                continue;
+            }
 
-    if (isPublish) {
-        const uint8_t qos = this->buffer[0] & 0x06;
-        if (length < 2 || qos > MQTTQOS1) return rejectPacket();
-        // Read in topic length to calculate bytes to skip over for Stream writing
-        if(!readByte(this->buffer, &len)) return rejectPacket();
-        if(!readByte(this->buffer, &len)) return rejectPacket();
-        skip = (this->buffer[*lengthLength+1]<<8)+this->buffer[*lengthLength+2];
-        // Topic, optional packet identifier and NUL insertion must all fit the
-        // declared frame and stored buffer, including when payloads stream out.
-        const uint32_t required = 2u + skip + (qos == MQTTQOS1 ? 2u : 0u);
-        if (skip == 0 || required > length || required + *lengthLength + 1u > this->bufferSize)
-            return rejectPacket();
-        start = 2;
-        if (this->buffer[0]&MQTTQOS1) {
-            // skip message id
-            skip += 2;
-        }
-    }
-    uint32_t idx = len;
-
-    for (uint32_t i = start;i<length;i++) {
-        if(!readByte(&digit)) return rejectPacket();
-        if (this->stream) {
-            if (isPublish && idx-*lengthLength-2>skip) {
-                this->stream->write(digit);
+            const bool isPublish = (this->buffer[0]&0xF0) == MQTTPUBLISH;
+            // A PUBLISH topic length is checked before anything after it is read.
+            uint32_t want = rxRemaining - rxBody;
+            if (isPublish && rxBody < 2) want = 2 - rxBody;
+            if (want > static_cast<uint32_t>(ready)) want = ready;
+            uint8_t discard[256];
+            uint8_t* into = discard;
+            uint32_t room = sizeof(discard);
+            if (rxStored < this->bufferSize) {
+                into = this->buffer + rxStored;
+                room = this->bufferSize - rxStored;
+            } else if (!this->stream) {
+                // The rest of an oversized packet is dropped, so it is read over the payload stored so
+                // far; the header, topic and packet ID stay for dropped() and the PUBACK.
+                const uint32_t keep = rxHeader + (isPublish ? rxSkip + 2 : 0);
+                if (keep < this->bufferSize) {
+                    into = this->buffer + keep;
+                    room = this->bufferSize - keep;
+                }
+            }
+            if (want > room) want = room;
+            const int got = _client->read(into, want);
+            if (got <= 0) break;
+            rxLastByte = now;
+            if (this->stream && isPublish) {
+                // Payload bytes only: the topic and packet ID end at body offset rxSkip + 2.
+                const uint32_t first = rxBody < rxSkip + 2 ? rxSkip + 2 - rxBody : 0;
+                if (first < static_cast<uint32_t>(got)) this->stream->write(into + first, got - first);
+            }
+            if (rxStored < this->bufferSize) rxStored += got;
+            rxBody += got;
+            if (isPublish && rxBody == 2 && rxSkip == 0) {
+                const uint8_t llen = rxHeader - 1;
+                uint32_t skip = (this->buffer[llen+1]<<8)+this->buffer[llen+2];
+                // Topic, optional packet identifier and NUL insertion must all fit the
+                // declared frame and stored buffer, including when payloads stream out.
+                const bool qos1 = (this->buffer[0] & 0x06) == MQTTQOS1;
+                const uint32_t required = 2u + skip + (qos1 ? 2u : 0u);
+                if (skip == 0 || required > rxRemaining || required + llen + 1u > this->bufferSize)
+                    return rejectPacket();
+                if (qos1) {
+                    // skip message id
+                    skip += 2;
+                }
+                rxSkip = skip;
             }
         }
 
-        if (len < this->bufferSize) {
-            this->buffer[len] = digit;
-            len++;
+        if (rxStored == 0) return 0;
+        if (rxHeader == 0 || rxBody < rxRemaining) {
+            if (now - rxLastByte >= this->socketTimeout * 1000UL) return rejectPacket(MQTT_READ_TIMEOUT);
+            return 0;
         }
-        idx++;
-    }
 
-    if (!this->stream && idx > this->bufferSize) {
-        if (!isPublish) return 0;
-        this->oversize = idx;
+        *lengthLength = rxHeader - 1;
+        const bool isPublish = (this->buffer[0]&0xF0) == MQTTPUBLISH;
+        const uint32_t len = rxStored;
+        const uint32_t idx = rxHeader + rxRemaining;
+        resetPacket();
+        this->oversize = 0;
+        if (!this->stream && idx > this->bufferSize) {
+            // Nothing in an oversized packet other than a PUBLISH is needed: go on with the next.
+            if (!isPublish) continue;
+            this->oversize = idx;
+        }
+        return len;
     }
-    return len;
 }
 
 boolean PubSubClient::loop() {
@@ -404,64 +430,60 @@ boolean PubSubClient::loop() {
         unsigned long t = millis();
         if ((t - lastInActivity > this->keepAlive*1000UL) || (t - lastOutActivity > this->keepAlive*1000UL)) {
             if (pingOutstanding) {
+                resetPacket();
                 this->_state = MQTT_CONNECTION_TIMEOUT;
                 _client->stop();
                 return false;
             } else {
-                this->buffer[0] = MQTTPINGREQ;
-                this->buffer[1] = 0;
-                _client->write(this->buffer,2);
+                const uint8_t ping[2] = {MQTTPINGREQ, 0};
+                _client->write(ping,2);
                 lastOutActivity = t;
                 lastInActivity = t;
                 pingOutstanding = true;
             }
         }
-        if (_client->available()) {
-            uint8_t llen;
-            uint16_t len = readPacket(&llen);
+        uint8_t llen;
+        const int32_t result = readPacket(&llen);
+        if (result < 0) {
+            // readPacket has closed the connection
+            return false;
+        }
+        if (result > 0) {
+            const uint32_t len = result;
             uint16_t msgId = 0;
             uint8_t *payload;
-            if (len > 0) {
-                lastInActivity = t;
-                uint8_t type = this->buffer[0]&0xF0;
-                if (type == MQTTPUBLISH) {
-                    const uint32_t header = static_cast<uint32_t>(llen) + 3u;
-                    if (len < header) { rejectPacket(); return false; }
-                    const uint16_t topicLength = (this->buffer[llen+1]<<8)+this->buffer[llen+2];
-                    const uint32_t required = header + topicLength +
-                        ((this->buffer[0]&0x06) == MQTTQOS1 ? 2u : 0u);
-                    if (topicLength == 0 || required > len) { rejectPacket(); return false; }
-                    uint16_t tl = topicLength;
-                    memmove(this->buffer+llen+2,this->buffer+llen+3,tl); /* move topic inside buffer 1 byte to front */
-                    this->buffer[llen+2+tl] = 0; /* end the topic as a 'C' string with \x00 */
-                    char *topic = (char*) this->buffer+llen+2;
-                    // msgId only present for QOS>0
-                    const bool qos1 = (this->buffer[0]&0x06) == MQTTQOS1;
-                    if (qos1) msgId = (this->buffer[llen+3+tl]<<8)+this->buffer[llen+3+tl+1];
-                    payload = this->buffer+llen+3+tl+(qos1 ? 2 : 0);
-                    if (this->oversize) {
-                        if (dropped) dropped(topic, this->oversize);
-                    } else if (callback) {
-                        callback(topic,payload,len-llen-3-tl-(qos1 ? 2 : 0));
-                    }
-                    if (qos1) {
-                        this->buffer[0] = MQTTPUBACK;
-                        this->buffer[1] = 2;
-                        this->buffer[2] = (msgId >> 8);
-                        this->buffer[3] = (msgId & 0xFF);
-                        _client->write(this->buffer,4);
-                        lastOutActivity = t;
-                    }
-                } else if (type == MQTTPINGREQ) {
-                    this->buffer[0] = MQTTPINGRESP;
-                    this->buffer[1] = 0;
-                    _client->write(this->buffer,2);
-                } else if (type == MQTTPINGRESP) {
-                    pingOutstanding = false;
+            lastInActivity = t;
+            uint8_t type = this->buffer[0]&0xF0;
+            if (type == MQTTPUBLISH) {
+                const uint32_t header = static_cast<uint32_t>(llen) + 3u;
+                if (len < header) { rejectPacket(); return false; }
+                const uint16_t topicLength = (this->buffer[llen+1]<<8)+this->buffer[llen+2];
+                const uint32_t required = header + topicLength +
+                    ((this->buffer[0]&0x06) == MQTTQOS1 ? 2u : 0u);
+                if (topicLength == 0 || required > len) { rejectPacket(); return false; }
+                uint16_t tl = topicLength;
+                memmove(this->buffer+llen+2,this->buffer+llen+3,tl); /* move topic inside buffer 1 byte to front */
+                this->buffer[llen+2+tl] = 0; /* end the topic as a 'C' string with \x00 */
+                char *topic = (char*) this->buffer+llen+2;
+                // msgId only present for QOS>0
+                const bool qos1 = (this->buffer[0]&0x06) == MQTTQOS1;
+                if (qos1) msgId = (this->buffer[llen+3+tl]<<8)+this->buffer[llen+3+tl+1];
+                payload = this->buffer+llen+3+tl+(qos1 ? 2 : 0);
+                if (this->oversize) {
+                    if (dropped) dropped(topic, this->oversize);
+                } else if (callback) {
+                    callback(topic,payload,len-llen-3-tl-(qos1 ? 2 : 0));
                 }
-            } else if (!connected()) {
-                // readPacket has closed the connection
-                return false;
+                if (qos1) {
+                    const uint8_t ack[4] = {MQTTPUBACK, 2, static_cast<uint8_t>(msgId >> 8), static_cast<uint8_t>(msgId & 0xFF)};
+                    _client->write(ack,4);
+                    lastOutActivity = t;
+                }
+            } else if (type == MQTTPINGREQ) {
+                const uint8_t pong[2] = {MQTTPINGRESP, 0};
+                _client->write(pong,2);
+            } else if (type == MQTTPINGRESP) {
+                pingOutstanding = false;
             }
         }
         return true;
@@ -487,14 +509,18 @@ boolean PubSubClient::publish(const char* topic, const uint8_t* payload, unsigne
             // Too long
             return false;
         }
+        uint8_t* buf = txSpace(MQTT_MAX_HEADER_SIZE + 2 + strnlen(topic, this->bufferSize) + plength);
+        if (!buf) {
+            return false;
+        }
         // Leave room in the buffer for header and variable length field
         uint16_t length = MQTT_MAX_HEADER_SIZE;
-        length = writeString(topic,this->buffer,length);
+        length = writeString(topic,buf,length);
 
         // Add payload
         uint16_t i;
         for (i=0;i<plength;i++) {
-            this->buffer[length++] = payload[i];
+            buf[length++] = payload[i];
         }
 
         // Write the header
@@ -502,7 +528,7 @@ boolean PubSubClient::publish(const char* topic, const uint8_t* payload, unsigne
         if (retained) {
             header |= 1;
         }
-        return write(header,this->buffer,length-MQTT_MAX_HEADER_SIZE);
+        return write(header,buf,length-MQTT_MAX_HEADER_SIZE);
     }
     return false;
 }
@@ -527,12 +553,21 @@ boolean PubSubClient::publish_P(const char* topic, const uint8_t* payload, unsig
     }
 
     tlen = strnlen(topic, this->bufferSize);
+    // The remaining length has four bytes at most.
+    if (this->bufferSize < MQTT_MAX_HEADER_SIZE + 2 + tlen || plength > 268435455u - 2u - tlen) {
+        // Too long
+        return false;
+    }
+    uint8_t* buf = txSpace(MQTT_MAX_HEADER_SIZE + 2 + tlen);
+    if (!buf) {
+        return false;
+    }
 
     header = MQTTPUBLISH;
     if (retained) {
         header |= 1;
     }
-    this->buffer[pos++] = header;
+    buf[pos++] = header;
     len = plength + 2 + tlen;
     do {
         digit = len  & 127; //digit = len %128
@@ -540,13 +575,13 @@ boolean PubSubClient::publish_P(const char* topic, const uint8_t* payload, unsig
         if (len > 0) {
             digit |= 0x80;
         }
-        this->buffer[pos++] = digit;
+        buf[pos++] = digit;
         llen++;
     } while(len>0);
 
-    pos = writeString(topic,this->buffer,pos);
+    pos = writeString(topic,buf,pos);
 
-    rc += _client->write(this->buffer,pos);
+    rc += _client->write(buf,pos);
 
     for (i=0;i<plength;i++) {
         rc += _client->write((char)pgm_read_byte_near(payload + i));
@@ -561,15 +596,24 @@ boolean PubSubClient::publish_P(const char* topic, const uint8_t* payload, unsig
 
 boolean PubSubClient::beginPublish(const char* topic, unsigned int plength, boolean retained) {
     if (connected()) {
+        const size_t tlen = strnlen(topic, this->bufferSize);
+        if (this->bufferSize < MQTT_MAX_HEADER_SIZE + 2 + tlen) {
+            // Too long
+            return false;
+        }
+        uint8_t* buf = txSpace(MQTT_MAX_HEADER_SIZE + 2 + tlen);
+        if (!buf) {
+            return false;
+        }
         // Send the header and variable length field
         uint16_t length = MQTT_MAX_HEADER_SIZE;
-        length = writeString(topic,this->buffer,length);
+        length = writeString(topic,buf,length);
         uint8_t header = MQTTPUBLISH;
         if (retained) {
             header |= 1;
         }
-        size_t hlen = buildHeader(header, this->buffer, plength+length-MQTT_MAX_HEADER_SIZE);
-        uint16_t rc = _client->write(this->buffer+(MQTT_MAX_HEADER_SIZE-hlen),length-(MQTT_MAX_HEADER_SIZE-hlen));
+        size_t hlen = buildHeader(header, buf, plength+length-MQTT_MAX_HEADER_SIZE);
+        uint16_t rc = _client->write(buf+(MQTT_MAX_HEADER_SIZE-hlen),length-(MQTT_MAX_HEADER_SIZE-hlen));
         lastOutActivity = millis();
         return (rc == (length-(MQTT_MAX_HEADER_SIZE-hlen)));
     }
@@ -655,17 +699,21 @@ boolean PubSubClient::subscribe(const char* topic, uint8_t qos) {
         return false;
     }
     if (connected()) {
+        uint8_t* buf = txSpace(10 + topicLength);
+        if (!buf) {
+            return false;
+        }
         // Leave room in the buffer for header and variable length field
         uint16_t length = MQTT_MAX_HEADER_SIZE;
         nextMsgId++;
         if (nextMsgId == 0) {
             nextMsgId = 1;
         }
-        this->buffer[length++] = (nextMsgId >> 8);
-        this->buffer[length++] = (nextMsgId & 0xFF);
-        length = writeString((char*)topic, this->buffer,length);
-        this->buffer[length++] = qos;
-        return write(MQTTSUBSCRIBE|MQTTQOS1,this->buffer,length-MQTT_MAX_HEADER_SIZE);
+        buf[length++] = (nextMsgId >> 8);
+        buf[length++] = (nextMsgId & 0xFF);
+        length = writeString((char*)topic, buf,length);
+        buf[length++] = qos;
+        return write(MQTTSUBSCRIBE|MQTTQOS1,buf,length-MQTT_MAX_HEADER_SIZE);
     }
     return false;
 }
@@ -680,23 +728,27 @@ boolean PubSubClient::unsubscribe(const char* topic) {
         return false;
     }
     if (connected()) {
+        uint8_t* buf = txSpace(9 + topicLength);
+        if (!buf) {
+            return false;
+        }
         uint16_t length = MQTT_MAX_HEADER_SIZE;
         nextMsgId++;
         if (nextMsgId == 0) {
             nextMsgId = 1;
         }
-        this->buffer[length++] = (nextMsgId >> 8);
-        this->buffer[length++] = (nextMsgId & 0xFF);
-        length = writeString(topic, this->buffer,length);
-        return write(MQTTUNSUBSCRIBE|MQTTQOS1,this->buffer,length-MQTT_MAX_HEADER_SIZE);
+        buf[length++] = (nextMsgId >> 8);
+        buf[length++] = (nextMsgId & 0xFF);
+        length = writeString(topic, buf,length);
+        return write(MQTTUNSUBSCRIBE|MQTTQOS1,buf,length-MQTT_MAX_HEADER_SIZE);
     }
     return false;
 }
 
 void PubSubClient::disconnect() {
-    this->buffer[0] = MQTTDISCONNECT;
-    this->buffer[1] = 0;
-    _client->write(this->buffer,2);
+    const uint8_t bye[2] = {MQTTDISCONNECT, 0};
+    _client->write(bye,2);
+    resetPacket();
     _state = MQTT_DISCONNECTED;
     _client->flush();
     _client->stop();
@@ -716,6 +768,22 @@ uint16_t PubSubClient::writeString(const char* string, uint8_t* buf, uint16_t po
     return pos;
 }
 
+uint8_t* PubSubClient::txSpace(size_t size) {
+    if (size > this->txBufferSize) {
+        // Most topics fit the first allocation, so it is not grown a few bytes at a time.
+        if (size < 128) {
+            size = 128;
+        }
+        uint8_t* grown = (uint8_t*)realloc(this->txBuffer, size);
+        if (grown == NULL) {
+            return NULL;
+        }
+        this->txBuffer = grown;
+        this->txBufferSize = size;
+    }
+    return this->txBuffer;
+}
+
 
 boolean PubSubClient::connected() {
     boolean rc;
@@ -725,6 +793,7 @@ boolean PubSubClient::connected() {
         rc = (int)_client->connected();
         if (!rc) {
             if (this->_state == MQTT_CONNECTED) {
+                resetPacket();
                 this->_state = MQTT_CONNECTION_LOST;
                 _client->flush();
                 _client->stop();
@@ -787,6 +856,11 @@ boolean PubSubClient::setBufferSize(uint16_t size) {
     if (size == 0) {
         // Cannot set it back to 0
         return false;
+    }
+    if (this->rxStored != 0) {
+        // The bytes of a half-read packet were checked against the old size, and the rest of the
+        // stream cannot be found again without them.
+        rejectPacket();
     }
     if (this->bufferSize == 0) {
         this->buffer = (uint8_t*)malloc(size);

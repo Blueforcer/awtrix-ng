@@ -21,8 +21,8 @@ buffer to its end and drops it instead of disconnecting: the application callbac
 is skipped, `setDroppedCallback` reports topic and packet size, and a QoS1 packet
 is still acknowledged so the broker does not redeliver it. Its topic must still
 fit the buffer. Only packets up to `setDrainLimit` bytes (default 64 KiB) are
-skipped this way, because loop() reads them byte by byte; a larger one closes
-the connection as before and is reported with a null topic.
+skipped this way, which caps how much unwanted data is read before giving up; a
+larger one closes the connection as before and is reported with a null topic.
 
 Streamed payloads remain supported when their topic/header fit the existing
 buffer. QoS0/QoS1 delivery and acknowledgement contracts remain unchanged.
@@ -41,7 +41,34 @@ the CONNACK handling have one code path. `MqttLink` calls them across loop ticks
 with its own deadline, so the loop keeps running while a slow broker checks a
 password. `tests/host/test_mqtt_link.cpp` covers it.
 
+Local patch `awtrix.4` makes inbound packets non-blocking. `loop()` and
+`pollConnect()` read whatever bytes have arrived into the buffer and return; the
+packet is parsed and dispatched once it is complete, possibly many calls later.
+The type and first remaining-length byte are read together, the other length
+bytes one at a time, the body in chunks of what `available()` reports, never past
+the end of the packet. The rest of an oversized packet is read over the payload
+already stored, keeping its header, topic and packet ID. An oversized packet
+other than a PUBLISH is skipped and reading goes on with the next one. All
+`awtrix.1` and `awtrix.2` checks still run, as soon as the bytes they need are in.
+`setSocketTimeout` now limits how long a started packet may go without a new
+byte, measured across calls; past it the packet is rejected with the new state
+`MQTT_READ_TIMEOUT` (-5), so a stall can be told from a malformed packet (-1) and
+a missed PINGRESP (-4). `setBufferSize()` while a packet is half read rejects it
+(state -1): its bytes were checked against the old size and the stream cannot be
+resynchronized. The receive state is cleared whenever the connection ends.
+
+Outgoing packets are built in a separate transmit buffer, first allocated at 128
+bytes and grown to the largest header and topic sent (and payload, for
+`publish()`), so publishing or subscribing between two `loop()` calls cannot
+overwrite half a received packet. PINGREQ, PINGRESP, PUBACK and DISCONNECT use no
+buffer. CONNECT is still built in the receive buffer, which is safe because
+`beginConnect()` clears the receive state first and nothing is read until
+CONNACK. `beginPublish()` and `publish_P()` refuse a topic that does not fit the
+buffer, like `publish()`, and `publish_P()` a payload whose remaining length
+would need more than four bytes. `tests/mqtt_parser` feeds packets split at every
+byte, stalled, batched and interleaved with sends, on a test clock.
+
 All ESP32, Linux and cross-build targets use this same local source.
 There is no additional receive buffer. `tests/mqtt_parser` exercises valid traffic
 and malformed packets against it, with AddressSanitizer/UndefinedBehaviorSanitizer
-enabled by default for the standalone regression target on supported host compilers.
+when the build is configured with `AWTRIX_SANITIZE=ON` on supported host compilers.
