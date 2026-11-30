@@ -39,6 +39,7 @@ a.pri:hover{filter:brightness(1.06)}
 button.danger{color:var(--err);border-color:var(--errbrd)}
 button.danger.armed{background:var(--err);color:#fff;border-color:var(--err)}
 button.icon{padding:7px 10px}
+button.icon.langbtn{font:650 12px/1 var(--mono);min-width:38px;height:36px}
 button.icon.kofi{background:#00b9fe;border-color:#00b9fe;height:36px;display:inline-flex;align-items:center;justify-content:center}
 button.icon.kofi:hover{border-color:#00b9fe;filter:brightness(1.08)}
 .kofilogo{width:18px;height:18px;flex:none}

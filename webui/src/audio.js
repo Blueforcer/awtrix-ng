@@ -413,7 +413,8 @@ function nowPlaying(){
     const txt=r.playing?r.station+(r.title?' – '+r.title:''):m||(r.error||t('nowidle'));
     box.classList.toggle('on',on);stop.disabled=!on;
     if(name.textContent!==txt)name.textContent=txt;
-    src.textContent=r.playing?t('radioTab'):m?SYSF[a?'alertVolume':'appVolume'].l:'';
+    const vk=a?'alertVolume':'appVolume';
+    src.textContent=r.playing?t('radioTab'):m?fl(vk,SYSF[vk].l):'';
   }};
 }
 const heard=d=>d.alert?.playing?d.alert.name:d.app?.playing?d.app.name:'';

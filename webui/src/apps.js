@@ -1,13 +1,13 @@
 function cfgDef(f,builtin){
   const[l,h,opt]=builtin&&APPF[f.key]||[];
-  const d={w:f.type==='bool'?'toggle':f.type,l:l||f.label||f.key,
-    h:l?h:f.help||'',
+  const d={w:f.type==='bool'?'toggle':f.type,l:l?fl(f.key,l):f.label||f.key,
+    h:l?fh(f.key,h):f.help||'',
     min:f.min,max:f.max,step:f.step,unit:f.unit,dflt:f.default,
     ph:typeof f.hint==='string'?f.hint:'',
     nullable:!!f.nullable,numericColor:!!builtin||!!f.nullable,linkLabel:true};
   if(f.type==='select')d.opt=(f.options||[]).map(o=>{
     const x=opt&&opt.find(x=>String(x[0])===String(o));
-    return[o,x?x[1]:o];
+    return[o,x?fo(f.key,o,x[1]):o];
   });
   return d;
 }

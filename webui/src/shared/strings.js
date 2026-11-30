@@ -266,5 +266,26 @@ const STR={
   grpSndHw:'Audio',grpSndHwH:'Audio hardware and sound options.',
   grpScript:'Scripting',grpScriptH:'Berry scripts on the clock.',
   grpMisc:'Misc',grpMiscH:'Everything else.',
+  day0:'Sun',day1:'Mon',day2:'Tue',day3:'Wed',day4:'Thu',day5:'Fri',day6:'Sat',
+  pwUnchanged:'(unchanged)',pwShow:'Show password',pwRepeat:'Repeat password',pwMismatch:'Passwords do not match.',
+  notConnected:'Not connected',
+  hdrSupport:'Support me',hdrDocs:'Documentation',hdrTheme:'Theme',hdrLang:'Language',
 };
-const t=k=>STR[k]||k;
+const LANGS={en:STR,ru:RU};
+const FL_LANG={ru:FL_RU};
+let lang=(()=>{
+  try{const s=localStorage.awtrixLang;if(s&&LANGS[s])return s;}catch(e){}
+  const n=(typeof navigator!=='undefined'&&navigator.language||'').slice(0,2).toLowerCase();
+  return LANGS[n]?n:'en';
+})();
+document.documentElement.lang=lang;
+function setLang(l){
+  if(!LANGS[l])return;
+  lang=l;
+  document.documentElement.lang=l;
+  try{localStorage.awtrixLang=l;}catch(e){}
+}
+const t=k=>(LANGS[lang]&&LANGS[lang][k])||STR[k]||k;
+const fl=(k,d)=>(FL_LANG[lang]&&FL_LANG[lang][k]&&FL_LANG[lang][k][0])||d;
+const fh=(k,d)=>(FL_LANG[lang]&&FL_LANG[lang][k]&&FL_LANG[lang][k][1]!=null)?FL_LANG[lang][k][1]:d;
+const fo=(k,v,d)=>(FL_LANG[lang]&&FL_LANG[lang][k]&&FL_LANG[lang][k][2]&&FL_LANG[lang][k][2][v])||d;

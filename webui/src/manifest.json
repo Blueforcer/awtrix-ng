@@ -3,6 +3,7 @@
   "style.css",
   "shell/body.html",
   "shared/dom.js",
+  "shared/lang-ru.js",
   "shared/strings.js",
   "settings/fields.js",
   "generated/timezones.js",
