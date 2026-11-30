@@ -111,7 +111,7 @@ function applyGpioCaps(c){
   const opts=(k,pool,off)=>{
     const o=pool.map(p=>[p,p===dflt[k]?gp(p)+' (default)':gp(p)]);
     SYSF[k].w='select';SYSF[k].fmt=gp;
-    SYSF[k].opt=off?[[-1,'Not connected']].concat(o):o;
+    SYSF[k].opt=off?[[-1,t('notConnected')]].concat(o):o;
   };
   opts('pinMatrix',c.matrix||[],false);
   ['pinBattery','pinLdr'].forEach(k=>opts(k,adc,true));
@@ -134,7 +134,7 @@ function paintPinUse(fields){
   const by=new Map();
   PINKEYS.forEach(k=>{
     const f=fields[k];if(!f)return;
-    const v=f.get();if(v>=0&&!by.has(v))by.set(v,SYSF[k].l);
+    const v=f.get();if(v>=0&&!by.has(v))by.set(v,fl(k,SYSF[k].l));
   });
   PINKEYS.forEach(k=>{
     const f=fields[k],sel=f&&f.row.querySelector('select');if(!sel)return;

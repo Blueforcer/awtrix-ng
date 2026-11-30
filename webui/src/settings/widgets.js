@@ -3,8 +3,8 @@ function mkSwitch(checked,onchange){
   if(onchange)i.addEventListener('change',onchange);
   return{node:el('label',{class:'switch'},i,el('i')),input:i};
 }
-const WEEKDAYS=[['sunday','Sun'],['monday','Mon'],['tuesday','Tue'],['wednesday','Wed'],
-  ['thursday','Thu'],['friday','Fri'],['saturday','Sat']];
+const WEEKDAYS=[['sunday','day0'],['monday','day1'],['tuesday','day2'],['wednesday','day3'],
+  ['thursday','day4'],['friday','day5'],['saturday','day6']];
 const WIDGETS={
   toggle(ctl,def,value,onInput){
     const s=mkSwitch(!!value,onInput);
@@ -62,7 +62,7 @@ const WIDGETS={
     const boxes=WEEKDAYS.map(([id,lbl])=>{
       const i=el('input',{type:'checkbox',checked:Array.isArray(value)&&value.includes(id)});
       if(onInput)i.addEventListener('change',onInput);
-      return{id,input:i,node:el('label',{class:'daybox'},i,el('span',null,lbl))};
+      return{id,input:i,node:el('label',{class:'daybox'},i,el('span',null,t(lbl)))};
     });
     ctl.append(el('div',{class:'days'},...boxes.map(b=>b.node)));
     return{input:boxes[0].input,
@@ -71,11 +71,11 @@ const WIDGETS={
   },
   secret(ctl,def,value,onInput){
     const input=el('input',{type:'password',autocomplete:'new-password',
-      placeholder:'(unchanged)'});
+      placeholder:t('pwUnchanged')});
     input.addEventListener('input',onInput);
-    const eye=el('button',{type:'button',class:'wificaret','aria-label':'Show password','aria-pressed':'false'},icon('eye'));
+    const eye=el('button',{type:'button',class:'wificaret','aria-label':t('pwShow'),'aria-pressed':'false'},icon('eye'));
     const again=def.confirm?el('input',{type:'password',autocomplete:'new-password',
-      placeholder:'Repeat password','aria-label':'Repeat password'}):null;
+      placeholder:t('pwRepeat'),'aria-label':t('pwRepeat')}):null;
     const match=()=>!again||again.value===input.value;
     const mark=()=>{if(!again)return;again.style.display=input.value?'':'none';again.classList.toggle('pwbad',!!again.value&&!match());};
     const show=on=>{input.type=on?'text':'password';if(again)again.type=input.type;eye.classList.toggle('on',on);eye.setAttribute('aria-pressed',String(on));};
@@ -188,8 +188,9 @@ const WIDGETS={
 };
 let configFieldSeq=0;
 function mkField(key,def,value,onInput){
-  const row=actionRow(def.l,def.h,[],key);
-  const{input,get,set:setv,blank,check}=(WIDGETS[def.w]||WIDGETS.text)(row.lastChild,def,value,onInput,key);
+  const row=actionRow(fl(key,def.l),def.h?fh(key,def.h):'',[],key);
+  const d=def.w==='select'&&Array.isArray(def.opt)?Object.assign({},def,{opt:def.opt.map(([v,l])=>[v,fo(key,v,l)])}):def;
+  const{input,get,set:setv,blank,check}=(WIDGETS[def.w]||WIDGETS.text)(row.lastChild,d,value,onInput,key);
   if(def.linkLabel){
     const id='cfg-field-'+(++configFieldSeq),title=row.querySelector('.lab b'),help=row.querySelector('.help');
     title.id=id+'-label';
@@ -273,7 +274,7 @@ function settingsPage(view,saveFn,afterSave){
   }
   saveBtn.addEventListener('click',async()=>{
     const bad=allFields.find(f=>f.dirty()&&!f.ok());
-    if(bad){toast('Passwords do not match.',false);bad.row.scrollIntoView({block:'center'});return;}
+    if(bad){toast(t('pwMismatch'),false);bad.row.scrollIntoView({block:'center'});return;}
     const payload={};
     allFields.filter(f=>f.dirty()).forEach(f=>{
       payload[f.key]=f.get();

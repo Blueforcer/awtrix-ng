@@ -49,10 +49,18 @@ function nav(){
     else if(r.right>b.right)bar.scrollLeft+=r.right-b.right;
   }
 }
+function paintLang(){
+  const b=$('#langbtn');
+  if(b){b.textContent=lang.toUpperCase();b.title=t('hdrLang');}
+  $('#kofibtn').title=t('hdrSupport');
+  $('#docsbtn').title=t('hdrDocs');
+  $('#themebtn').title=t('hdrTheme');
+}
 function render(){
   gen++;
   const r=currentRoute();
   $('#skip').textContent=t('skip');
+  paintLang();
   nav();
   const view=el('main',{id:'view'});
   $('#view').replaceWith(view);
@@ -64,6 +72,12 @@ $('#hubbtn').addEventListener('click',()=>window.open('https://awtrix.de/','_bla
 const DOCS_CLOCK={esp32:'esp32/',esp32s3:'esp32-s3/',tc002:'tc002/'};
 $('#docsbtn').addEventListener('click',()=>window.open('https://blueforcer.github.io/awtrix-ng/'+
   (DOCS_CLOCK[S.caps?.platform?.id]||''),'_blank','noopener'));
+const langBtn=$('#langbtn');
+if(langBtn)langBtn.addEventListener('click',()=>{
+  const keys=Object.keys(LANGS);
+  setLang(keys[(keys.indexOf(lang)+1)%keys.length]);
+  render();
+});
 const themeUse=$('#themebtn').querySelector('use');
 function paintTheme(){themeUse.setAttribute('href',document.documentElement.dataset.theme==='light'?'#i-moon':'#i-sun');}
 $('#themebtn').addEventListener('click',()=>{
