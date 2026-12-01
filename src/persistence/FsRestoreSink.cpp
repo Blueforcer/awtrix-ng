@@ -1,6 +1,7 @@
 #include "persistence/FsRestoreSink.h"
 
 #include "core/Services.h"
+#include "core/ConfigRules.h"
 #include "core/Settings.h"
 #include "core/StateStore.h"
 #include "core/api/JsonReader.h"
@@ -20,9 +21,24 @@ FsRestoreSink::FsRestoreSink(DeviceConfig& live, StateStore* state, IRadioStatio
       stations_(stations),
       onConfigChanged_(std::move(onConfigChanged)) {}
 
-bool FsRestoreSink::applyWifi(const std::string& ssid, const std::string& pass, std::string&) {
-  working_.wifiSsid = ssid;
-  working_.wifiPass = pass;
+bool FsRestoreSink::applyWifi(const WifiConfig& wifi, std::string& err) {
+  if (!working_.offers(ConfigNeed::WifiEnterprise) && wifi.auth != "personal") {
+    err = "enterprise Wi-Fi is not supported on this device";
+    return false;
+  }
+  cfgrules::ConfigError validation;
+  if (!cfgrules::validateWifiEnterprise(wifi.auth, wifi.ssid, wifi.user, wifi.eapPassword,
+                                        wifi.trust, wifi.ca, validation)) {
+    err = validation.field + ": " + validation.message;
+    return false;
+  }
+  working_.wifiSsid = wifi.ssid;
+  working_.wifiPass = wifi.password;
+  working_.wifiAuth = wifi.auth;
+  working_.wifiEapUser = wifi.user;
+  working_.wifiEapPass = wifi.eapPassword;
+  working_.wifiEapCa = wifi.ca;
+  working_.wifiEapTrust = wifi.trust;
   configTouched_ = true;
   return true;
 }

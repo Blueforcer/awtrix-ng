@@ -51,10 +51,11 @@ async function collectBackup(cats){
     entries.push({name:dir.slice(1)+'/'+b,data:await bytes(dir+'/'+encodeURIComponent(b))});}};
   let sys=null;
   if(cats.wifi||cats.settings)sys=(await api('/api/v1/system?secrets=1')).data;
+  const wifiKeys=['wifiSsid','wifiPass','wifiAuth','wifiEapUser','wifiEapPass','wifiEapTrust','wifiEapCa'];
   if(cats.wifi){entries.push({name:'config/wifi.json',
-    data:JSON.stringify({wifiSsid:sys.wifiSsid||'',wifiPass:sys.wifiPass||''})});included.push('wifi');}
+    data:JSON.stringify(Object.fromEntries(wifiKeys.filter(k=>k in sys).map(k=>[k,sys[k]])))});included.push('wifi');}
   if(cats.settings){
-    const s={...sys};delete s.wifiSsid;delete s.wifiPass;
+    const s={...sys};wifiKeys.forEach(k=>delete s[k]);
     entries.push({name:'config/system.json',data:JSON.stringify(s)});
     entries.push({name:'config/settings.json',data:JSON.stringify((await api('/api/v1/settings')).data)});
     included.push('settings');}

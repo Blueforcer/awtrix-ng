@@ -11,13 +11,18 @@ namespace backup {
 // Highest manifest backupFormat this build understands; anything newer is refused outright.
 constexpr int kBackupFormat = 1;
 
+struct WifiConfig {
+  std::string ssid, password;
+  std::string auth = "personal", user, eapPassword, ca, trust = "ca";
+};
+
 class RestoreSink {
  public:
   virtual ~RestoreSink() = default;
 
   // The apply* calls stage config; nothing is persisted until commit(), which only runs once the
   // whole archive has parsed. A failed restore must therefore leave the device untouched.
-  virtual bool applyWifi(const std::string& ssid, const std::string& pass, std::string& err) = 0;
+  virtual bool applyWifi(const WifiConfig& wifi, std::string& err) = 0;
   virtual bool applySystem(const std::string& json, std::string& err) = 0;
   virtual bool applySettings(const std::string& json, std::string& err) = 0;
   virtual bool applyAppLoop(const std::string& json, std::string& err) = 0;

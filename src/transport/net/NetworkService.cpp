@@ -3,11 +3,13 @@
 #include <ESPmDNS.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
+#include <esp_wpa2.h>
 
 #include <cstring>
 
 #include "core/net/HostName.h"
 #include "core/net/WifiLink.h"
+#include "core/ConfigRules.h"
 #include "system/Log.h"
 
 // The prebuilt mDNS of IDF 4.4.7 dereferences a NULL answer list (mdns.c:1324, fixed upstream) when
@@ -61,6 +63,83 @@ void NetworkService::publishStatus() {
                       std::string(WiFi.localIP().toString().c_str()));
 }
 
+bool NetworkService::beginJoin() {
+  if (enterpriseEnabled_) {
+    WiFi.disconnect(false, false);
+    const esp_err_t result = esp_wifi_sta_wpa2_ent_disable();
+    if (result != ESP_OK) {
+      logf("wifi: cannot disable enterprise authentication: %s", esp_err_to_name(result));
+      return false;
+    }
+    enterpriseEnabled_ = false;
+  }
+  esp_wifi_sta_wpa2_ent_clear_ca_cert();
+  esp_wifi_sta_wpa2_ent_clear_identity();
+  esp_wifi_sta_wpa2_ent_clear_username();
+  esp_wifi_sta_wpa2_ent_clear_password();
+  enterpriseCa_.clear();
+  if (cfg_->wifiAuth == "personal") {
+    if (WiFi.begin(cfg_->wifiSsid.c_str(), cfg_->wifiPass.c_str()) == WL_CONNECT_FAILED)
+      logf("wifi: cannot start personal Wi-Fi connection");
+    return true;
+  }
+  cfgrules::ConfigError validation;
+  if (!cfgrules::validateWifiEnterprise(cfg_->wifiAuth, cfg_->wifiSsid, cfg_->wifiEapUser,
+                                         cfg_->wifiEapPass, cfg_->wifiEapTrust, cfg_->wifiEapCa,
+                                         validation)) {
+    logf("wifi: invalid enterprise configuration: %s: %s",
+         validation.field.c_str(), validation.message.c_str());
+    return false;
+  }
+  esp_err_t result = esp_wifi_disconnect();
+  if (result != ESP_OK && result != ESP_ERR_WIFI_NOT_CONNECT) {
+    logf("wifi: cannot disconnect before enterprise setup: %s", esp_err_to_name(result));
+    return false;
+  }
+  enterpriseCa_ = cfg_->wifiEapTrust == "ca" ? cfg_->wifiEapCa : "";
+  const auto* user = reinterpret_cast<const unsigned char*>(cfg_->wifiEapUser.data());
+  const auto* pass = reinterpret_cast<const unsigned char*>(cfg_->wifiEapPass.data());
+  result = esp_wifi_sta_wpa2_ent_set_identity(user, cfg_->wifiEapUser.size());
+  if (result == ESP_OK) result = esp_wifi_sta_wpa2_ent_set_username(user, cfg_->wifiEapUser.size());
+  if (result == ESP_OK) result = esp_wifi_sta_wpa2_ent_set_password(pass, cfg_->wifiEapPass.size());
+  if (result == ESP_OK && !enterpriseCa_.empty())
+    result = esp_wifi_sta_wpa2_ent_set_ca_cert(
+        reinterpret_cast<const unsigned char*>(enterpriseCa_.c_str()), enterpriseCa_.size() + 1);
+  if (result == ESP_OK) result = esp_wifi_sta_wpa2_ent_set_disable_time_check(true);
+  if (result == ESP_OK) result = esp_wifi_sta_wpa2_ent_enable();
+  if (result != ESP_OK) {
+    logf("wifi: cannot configure enterprise authentication: %s", esp_err_to_name(result));
+    esp_wifi_sta_wpa2_ent_clear_ca_cert();
+    esp_wifi_sta_wpa2_ent_clear_identity();
+    esp_wifi_sta_wpa2_ent_clear_username();
+    esp_wifi_sta_wpa2_ent_clear_password();
+    return false;
+  }
+  enterpriseEnabled_ = true;
+  if (enterpriseCa_.empty())
+    logf("wifi: enterprise server certificate verification is disabled");
+  wifi_config_t station = {};
+  result = esp_wifi_get_config(WIFI_IF_STA, &station);
+  if (result == ESP_OK) {
+    std::memset(station.sta.ssid, 0, sizeof(station.sta.ssid));
+    std::memcpy(station.sta.ssid, cfg_->wifiSsid.data(), cfg_->wifiSsid.size());
+    std::memset(station.sta.password, 0, sizeof(station.sta.password));
+    station.sta.bssid_set = false;
+    station.sta.channel = 0;
+    station.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    station.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    station.sta.threshold.rssi = -127;
+    station.sta.threshold.authmode = WIFI_AUTH_WPA2_ENTERPRISE;
+    result = esp_wifi_set_config(WIFI_IF_STA, &station);
+  }
+  if (result == ESP_OK) result = esp_wifi_connect();
+  if (result != ESP_OK) {
+    logf("wifi: cannot start enterprise connection: %s", esp_err_to_name(result));
+    return false;
+  }
+  return true;
+}
+
 void NetworkService::begin(const DeviceConfig& cfg, net::LinkStatus& status, bool forceAp,
                            const std::function<void()>& onWait) {
   status_ = &status;
@@ -91,19 +170,20 @@ void NetworkService::begin(const DeviceConfig& cfg, net::LinkStatus& status, boo
   cfg_ = &cfg;
   const unsigned long timeoutMs =
       cfg.wifiConnectTimeout > 0 ? static_cast<unsigned long>(cfg.wifiConnectTimeout) : 15000UL;
+  bool started = false;
   if (!forceAp && !cfg.wifiSsid.empty()) {
-    WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
+    started = beginJoin();
     net::applyWifiAssoc(*status_, net::WifiAssoc::Joining, true, cfg.wifiSsid, "");
     const unsigned long start = millis();
     // Blocks boot until the join succeeds or times out; onWait keeps the boot animation moving so
     // the matrix does not look frozen.
-    while (WiFi.status() != WL_CONNECTED && (millis() - start) < timeoutMs) {
+    while (started && WiFi.status() != WL_CONNECTED && (millis() - start) < timeoutMs) {
       if (onWait) onWait();
       delay(10);
     }
   }
 
-  if (forceAp || WiFi.status() != WL_CONNECTED) {
+  if (!started || WiFi.status() != WL_CONNECTED) {
     apMode_ = true;
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAP(hostname_.c_str());
@@ -188,7 +268,7 @@ void NetworkService::retryJoinFromAp(uint32_t now) {
   if (WiFi.status() != WL_CONNECTED) {
     publishStatus();
     net::noteWifiRetry(*status_, kApRetryMs);
-    WiFi.begin(cfg_->wifiSsid.c_str(), cfg_->wifiPass.c_str());
+    beginJoin();
     return;
   }
   logf("wifi: joined \"%s\" from provisioning mode, restarting to leave the AP",

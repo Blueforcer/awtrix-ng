@@ -1451,6 +1451,13 @@ function tzState(zone){
 const SYSF={
  wifiSsid:F('wifi','wifi','Wi-Fi network','Pick a network or type its name.'),
  wifiPass:F('wifi','secret','Wi-Fi password','Leave empty to keep the saved password.'),
+ wifiAuth:F('wifi','select','Wi-Fi security','Enterprise uses PEAP with a username and password.',
+   {opt:[['personal','Personal or open'],['peap','WPA2-Enterprise (PEAP)']]}),
+ wifiEapUser:F('wifi','text','Enterprise username','Your network login.',{showIf:'wifiAuth=peap'}),
+ wifiEapPass:F('wifi','secret','Enterprise password','Leave empty to keep the saved password.',{showIf:'wifiAuth=peap'}),
+ wifiEapTrust:F('wifi','select','Server certificate','Unverified allows an impostor to capture your credentials.',
+   {showIf:'wifiAuth=peap',opt:[['ca','Verify using a dedicated CA'],['unverified','Unverified (unsafe)']]}),
+ wifiEapCa:F('wifi','multiline','CA certificate','Paste the dedicated CA certificate in PEM format. Server names and certificate dates are not checked.',{showIf:'wifiAuth=peap'}),
  hostname:F('wifi','text','Hostname','Name on the network. Empty = automatic.'),
  netStatic:F('wifi','toggle','Static IP','Off = DHCP (recommended).'),
  ip:F('wifi','text','IP address','With the mask, for example 192.168.1.50/24.',
@@ -1683,7 +1690,7 @@ function applyGpioCaps(c){
 const PINKEYS=['pinMatrix','pinBtnLeft','pinBtnSelect','pinBtnRight','pinBattery','pinLdr',
   'pinBuzzer','pinI2cSda','pinI2cScl','pinDfRx','pinDfTx','pinI2sBclk','pinI2sLrclk','pinI2sDout',
   'pinI2sMclk','pinAmpEnable'];
-const REBOOT_KEYS=new Set(['wifiSsid','wifiPass','netStatic','ip','gateway','subnet','dns1','dns2',
+const REBOOT_KEYS=new Set(['wifiSsid','wifiPass','wifiAuth','wifiEapUser','wifiEapPass','wifiEapTrust','wifiEapCa','netStatic','ip','gateway','subnet','dns1','dns2',
   'wifiConnectTimeout','hostname','webPort','mqttEnabled','mqttHost','mqttPort','mqttUser',
   'mqttPass','mqttPrefix','statsInterval','dfplayer','scriptingEnabled'].concat(PINKEYS));
 //linux:begin
@@ -1972,6 +1979,12 @@ const WIDGETS={
       get:()=>{try{return JSON.parse(input.value);}catch(e){return input.value;}},
       set:v=>input.value=typeof v==='string'?v:JSON.stringify(v)};
   },
+  multiline(ctl,def,value,onInput){
+    const input=el('textarea',{value:value??'',rows:5,spellcheck:'false'});
+    input.addEventListener('input',onInput);
+    ctl.append(input);
+    return{input,get:()=>input.value,set:v=>input.value=v??''};
+  },
   text(ctl,def,value,onInput,key){
     const input=el('input',{type:'text',value:value??'',placeholder:def.ph||null});
     if(def.list){
@@ -2089,7 +2102,7 @@ function settingsPage(view,saveFn,afterSave){
   function addFields(fields){
     fields.forEach(f=>{
       allFields.push(f);
-      f.row.querySelectorAll('input,select').forEach(i=>i.addEventListener('input',update));
+      f.row.querySelectorAll('input,select,textarea').forEach(i=>i.addEventListener('input',update));
     });
     update();
   }
@@ -2851,10 +2864,11 @@ async function collectBackup(cats){
     entries.push({name:dir.slice(1)+'/'+b,data:await bytes(dir+'/'+encodeURIComponent(b))});}};
   let sys=null;
   if(cats.wifi||cats.settings)sys=(await api('/api/v1/system?secrets=1')).data;
+  const wifiKeys=['wifiSsid','wifiPass','wifiAuth','wifiEapUser','wifiEapPass','wifiEapTrust','wifiEapCa'];
   if(cats.wifi){entries.push({name:'config/wifi.json',
-    data:JSON.stringify({wifiSsid:sys.wifiSsid||'',wifiPass:sys.wifiPass||''})});included.push('wifi');}
+    data:JSON.stringify(Object.fromEntries(wifiKeys.filter(k=>k in sys).map(k=>[k,sys[k]])))});included.push('wifi');}
   if(cats.settings){
-    const s={...sys};delete s.wifiSsid;delete s.wifiPass;
+    const s={...sys};wifiKeys.forEach(k=>delete s[k]);
     entries.push({name:'config/system.json',data:JSON.stringify(s)});
     entries.push({name:'config/settings.json',data:JSON.stringify((await api('/api/v1/settings')).data)});
     included.push('settings');}
@@ -4081,6 +4095,8 @@ async function viewSystem(view){
     if(S.gpio)applyGpioCaps(S.gpio);
   }
   LIGHT_KEYS.forEach(k=>SYSF[k].g=hasLight()?'hw':'hidden');
+  ['wifiAuth','wifiEapUser','wifiEapPass','wifiEapTrust','wifiEapCa'].forEach(k=>
+    SYSF[k].g=('wifiAuth' in data)?'wifi':'hidden');
   SYSF.dfplayer.g=data.pinDfRx>=0&&data.pinDfTx>=0?'sndhw':'hidden';
   //linux:begin
   Object.keys(SYSF).forEach(k=>{if(SYSF[k].g==='hw'&&k!=='lowBatteryThreshold')SYSF[k].g='hidden';});
@@ -4097,7 +4113,7 @@ async function viewSystem(view){
     SYSF.bootSound.g=g(S.bootSound);
     //linux:end
   }
-  ['wifiPass','mqttPass','authPass'].forEach(k=>{if(!(k in data))data[k]='';});
+  ['wifiPass','wifiEapPass','mqttPass','authPass'].forEach(k=>{if(!(k in data))data[k]='';});
   S.sh=await sh;
   (S.ap?provisioningPage:systemPage)(view,data);
 }
@@ -4128,7 +4144,9 @@ function systemSettingsPage(view,data){
 function provisioningPage(view,data){
   view.append(el('div',{class:'banner blue'},'📶 ',t('apbanner')));
   const page=systemSettingsPage(view,data);
-  const fields=Object.fromEntries(['wifiSsid','wifiPass','hostname'].map(k=>[k,SYSF[k]]));
+  const keys=['wifiSsid','wifiPass','hostname'];
+  if('wifiAuth' in data)keys.splice(2,0,'wifiAuth','wifiEapUser','wifiEapPass','wifiEapTrust','wifiEapCa');
+  const fields=Object.fromEntries(keys.map(k=>[k,SYSF[k]]));
   const mac=S.stats?.macAddress;
   const lead=mac?[actionRow(t('mac'),t('macH'),[el('b',null,mac)])]:[];
   renderSettingsInto(page,data,fields,[['wifi','grpWifi','grpWifiH',lead]]);

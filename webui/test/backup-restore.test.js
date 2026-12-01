@@ -288,11 +288,27 @@ async function testRadioStationsCategory() {
   window.close();
 }
 
+async function testEnterpriseWifiBackup() {
+  const {window} = await boot({system: {wifiSsid:'work', wifiPass:'personal',
+    wifiAuth:'peap', wifiEapUser:'alice', wifiEapPass:'secret',
+    wifiEapTrust:'ca', wifiEapCa:'certificate', hostname:'clock'}});
+  const entries = await window.collectBackup({wifi:true, settings:true});
+  const wifi = JSON.parse(entries.find(e => e.name === 'config/wifi.json').data);
+  const system = JSON.parse(entries.find(e => e.name === 'config/system.json').data);
+  assert(wifi.wifiAuth === 'peap' && wifi.wifiEapUser === 'alice' &&
+    wifi.wifiEapPass === 'secret' && wifi.wifiEapCa === 'certificate',
+    'enterprise Wi-Fi backup retains credentials and CA');
+  assert(!('wifiAuth' in system) && !('wifiEapPass' in system) && !('wifiEapCa' in system),
+    'system backup excludes enterprise Wi-Fi details');
+  window.close();
+}
+
 async function main() {
   await testZipStructure();
   await testSelectAllCategories();
   await testSetupOffersWifiAndRestore();
   await testRadioStationsCategory();
+  await testEnterpriseWifiBackup();
   if(!LIVE){
     const{window,store}=await boot();
     store.files['/ICONS'].set('mail.gif',12);

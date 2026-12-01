@@ -30,7 +30,8 @@ void test_only_setup_reads_allowed() {
 
 void test_only_network_fields_are_writable() {
   for (const char* body : {R"({"wifiSsid":"Home","wifiPass":"secret"})",
-                           R"({"wifiSsid":"Cafe","wifiPass":""})", R"({"hostname":"kitchen"})"})
+                           R"({"wifiSsid":"Cafe","wifiPass":""})", R"({"hostname":"kitchen"})",
+                           R"({"wifiAuth":"peap","wifiEapUser":"alice","wifiEapPass":"pw","wifiEapTrust":"unverified"})"})
     TEST_ASSERT_TRUE_MESSAGE(admit("PUT", "/api/v1/system", body) == Verdict::Allow, body);
   for (const char* body : {R"({"authEnabled":false})", R"({"netStatic":true})",
                            R"({"wifiSsid":"Home","mqttEnabled":true})",
@@ -43,6 +44,10 @@ void test_only_network_fields_are_writable() {
     TEST_ASSERT_TRUE_MESSAGE(admit("PUT", "/api/v1/system", body) == Verdict::Refuse, body);
   const std::string oversized = "{\"wifiSsid\":\"" + std::string(1024, 'a') + "\"}";
   TEST_ASSERT_TRUE(admit("PUT", "/api/v1/system", oversized) == Verdict::Refuse);
+  const std::string certificate = "{\"wifiEapCa\":\"" + std::string(2000, 'a') + "\"}";
+  TEST_ASSERT_TRUE(admit("PUT", "/api/v1/system", certificate) == Verdict::Allow);
+  const std::string tooLarge = "{\"wifiEapCa\":\"" + std::string(8192, 'a') + "\"}";
+  TEST_ASSERT_TRUE(admit("PUT", "/api/v1/system", tooLarge) == Verdict::Refuse);
 }
 
 void test_streamed_body_is_checked_after_the_header_guard() {

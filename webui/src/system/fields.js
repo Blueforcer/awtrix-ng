@@ -1,6 +1,13 @@
 const SYSF={
  wifiSsid:F('wifi','wifi','Wi-Fi network','Pick a network or type its name.'),
  wifiPass:F('wifi','secret','Wi-Fi password','Leave empty to keep the saved password.'),
+ wifiAuth:F('wifi','select','Wi-Fi security','Enterprise uses PEAP with a username and password.',
+   {opt:[['personal','Personal or open'],['peap','WPA2-Enterprise (PEAP)']]}),
+ wifiEapUser:F('wifi','text','Enterprise username','Your network login.',{showIf:'wifiAuth=peap'}),
+ wifiEapPass:F('wifi','secret','Enterprise password','Leave empty to keep the saved password.',{showIf:'wifiAuth=peap'}),
+ wifiEapTrust:F('wifi','select','Server certificate','Unverified allows an impostor to capture your credentials.',
+   {showIf:'wifiAuth=peap',opt:[['ca','Verify using a dedicated CA'],['unverified','Unverified (unsafe)']]}),
+ wifiEapCa:F('wifi','multiline','CA certificate','Paste the dedicated CA certificate in PEM format. Server names and certificate dates are not checked.',{showIf:'wifiAuth=peap'}),
  hostname:F('wifi','text','Hostname','Name on the network. Empty = automatic.'),
  netStatic:F('wifi','toggle','Static IP','Off = DHCP (recommended).'),
  ip:F('wifi','text','IP address','With the mask, for example 192.168.1.50/24.',

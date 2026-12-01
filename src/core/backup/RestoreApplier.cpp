@@ -218,16 +218,21 @@ void RestoreApplier::onEntryEnd(bool crcOk) {
           skip("skipped wifi: invalid JSON");
           return;
         }
-        std::string ssid, pass;
+        WifiConfig wifi;
         api::JsonReader r{std::string_view(buf_)};
         if (r.isObject() && r.enterObject()) {
           while (r.nextMember()) {
-            if (r.keyEquals("wifiSsid")) r.appendString(ssid);
-            else if (r.keyEquals("wifiPass")) r.appendString(pass);
+            if (r.keyEquals("wifiSsid")) r.appendString(wifi.ssid);
+            else if (r.keyEquals("wifiPass")) r.appendString(wifi.password);
+            else if (r.keyEquals("wifiAuth")) { wifi.auth.clear(); r.appendString(wifi.auth); }
+            else if (r.keyEquals("wifiEapUser")) r.appendString(wifi.user);
+            else if (r.keyEquals("wifiEapPass")) r.appendString(wifi.eapPassword);
+            else if (r.keyEquals("wifiEapCa")) r.appendString(wifi.ca);
+            else if (r.keyEquals("wifiEapTrust")) { wifi.trust.clear(); r.appendString(wifi.trust); }
             if (!r.skipValue()) break;
           }
         }
-        if (sink_.applyWifi(ssid, pass, err)) {
+        if (sink_.applyWifi(wifi, err)) {
           ++result_.wifi;
         } else {
           skip("wifi not applied: " + err);

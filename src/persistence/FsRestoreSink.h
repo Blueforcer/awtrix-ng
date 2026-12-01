@@ -18,7 +18,7 @@ class FsRestoreSink : public RestoreSink {
   FsRestoreSink(DeviceConfig& live, StateStore* state, IRadioStations* stations,
                 std::function<void()> onConfigChanged = {});
 
-  bool applyWifi(const std::string& ssid, const std::string& pass, std::string& err) override;
+  bool applyWifi(const WifiConfig& wifi, std::string& err) override;
   bool applySystem(const std::string& json, std::string& err) override;
   bool applySettings(const std::string& json, std::string& err) override;
   bool applyAppLoop(const std::string& json, std::string& err) override;
