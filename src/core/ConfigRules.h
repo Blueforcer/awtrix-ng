@@ -274,6 +274,49 @@ inline bool validateAuthGate(bool authEnabled, const std::string& authUser,
   return true;
 }
 
+inline bool validateWifiEnterprise(const std::string& mode, const std::string& ssid,
+                                   const std::string& user, const std::string& password,
+                                   const std::string& trust, const std::string& ca,
+                                   ConfigError& err) {
+  if (mode != "personal" && mode != "peap") {
+    err = {"wifiAuth", "must be personal or peap"};
+    return false;
+  }
+  if (trust != "ca" && trust != "unverified") {
+    err = {"wifiEapTrust", "must be ca or unverified"};
+    return false;
+  }
+  if (user.size() > 127 || user.find('\0') != std::string::npos) {
+    err = {"wifiEapUser", "must be at most 127 bytes without NUL"};
+    return false;
+  }
+  if (password.size() > 127 || password.find('\0') != std::string::npos) {
+    err = {"wifiEapPass", "must be at most 127 bytes without NUL"};
+    return false;
+  }
+  if (ca.size() > 3500 || ca.find('\0') != std::string::npos ||
+      (!ca.empty() && (ca.find("-----BEGIN CERTIFICATE-----") == std::string::npos ||
+                       ca.find("-----END CERTIFICATE-----") == std::string::npos))) {
+    err = {"wifiEapCa", "must be a PEM certificate of at most 3500 bytes"};
+    return false;
+  }
+  if (mode == "peap") {
+    if (ssid.empty() || ssid.size() > 32 || ssid.find('\0') != std::string::npos) {
+      err = {"wifiSsid", "must be 1 to 32 bytes without NUL"};
+      return false;
+    }
+    if (user.empty() || password.empty()) {
+      err = {"wifiEapUser", "set the enterprise username and password"};
+      return false;
+    }
+    if (trust == "ca" && ca.empty()) {
+      err = {"wifiEapCa", "set a CA certificate or explicitly choose unverified"};
+      return false;
+    }
+  }
+  return true;
+}
+
 // scriptHost is host[:port] of the script host that runs this clock's scripts; it needs the 64 hex
 // digits of the key the host handed out when the clock was paired.
 inline bool validateScriptHost(const std::string& host, const std::string& key, ConfigError& err) {
@@ -370,6 +413,12 @@ inline bool validateSystemRead(api::JsonReader obj, ConfigError& err,
       std::string v;
       if (!detail::asString(r, v) || enumIndexByName(er->names, er->count, v) < 0) {
         err = {key, enumNameChoices(er->names, er->count)};
+        return false;
+      }
+    } else if (key == "wifiAuth" || key == "wifiEapUser" || key == "wifiEapPass" ||
+               key == "wifiEapCa" || key == "wifiEapTrust") {
+      if (!r.isString()) {
+        err = {key, "must be a string"};
         return false;
       }
     } else if (detail::isLayoutBoolKey(key)) {

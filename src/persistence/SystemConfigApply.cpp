@@ -22,12 +22,20 @@ bool apply(DeviceConfig& cfg, api::JsonReader obj, int& applied, ApplyError& err
   // so a rejected request cannot leave the live config half applied.
   DeviceConfig merged = cfg;
   const std::string ssid = merged.wifiSsid, pass = merged.wifiPass;
+  const std::string wifiAuth = merged.wifiAuth, wifiEapUser = merged.wifiEapUser;
+  const std::string wifiEapPass = merged.wifiEapPass, wifiEapCa = merged.wifiEapCa;
+  const std::string wifiEapTrust = merged.wifiEapTrust;
   applied = merged.applyRead(obj);
   // A restored backup keeps the credentials this device is connected with — the backup may come
   // from another network, and taking its Wi-Fi settings would strand the device.
   if (origin == Origin::Restore) {
     merged.wifiSsid = ssid;
     merged.wifiPass = pass;
+    merged.wifiAuth = wifiAuth;
+    merged.wifiEapUser = wifiEapUser;
+    merged.wifiEapPass = wifiEapPass;
+    merged.wifiEapCa = wifiEapCa;
+    merged.wifiEapTrust = wifiEapTrust;
   }
   // Unpairing the script host also forgets its key: a secret cannot be cleared with "" otherwise,
   // and a key left behind would still open the API.
@@ -47,6 +55,9 @@ bool apply(DeviceConfig& cfg, api::JsonReader obj, int& applied, ApplyError& err
                                    merged.dns2, cerr) ||
       !cfgrules::validateMqttGate(merged.mqttEnabled, merged.mqttHost, cerr) ||
       !cfgrules::validateAuthGate(merged.authEnabled, merged.authUser, merged.authPass, cerr) ||
+      (merged.offers(ConfigNeed::WifiEnterprise) &&
+       !cfgrules::validateWifiEnterprise(merged.wifiAuth, merged.wifiSsid, merged.wifiEapUser,
+                                         merged.wifiEapPass, merged.wifiEapTrust, merged.wifiEapCa, cerr)) ||
       !cfgrules::validateScriptHost(merged.scriptHost, merged.scriptHostKey, cerr) ||
       !merged.validate(cerr) ||
       (merged.gpioConfigurable &&

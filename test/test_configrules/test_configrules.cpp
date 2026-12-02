@@ -389,6 +389,23 @@ void test_inverted_brightness_window_rejected() {
   TEST_ASSERT_TRUE(cfgrules::validateBrightnessWindow(120, 120, e));
 }
 
+void test_enterprise_wifi_requires_credentials_and_explicit_trust() {
+  cfgrules::ConfigError e;
+  const std::string ca = "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n";
+  TEST_ASSERT_TRUE(cfgrules::validateWifiEnterprise("personal", "", "", "", "ca", "", e));
+  TEST_ASSERT_TRUE(cfgrules::validateWifiEnterprise("peap", "work", "alice", "pw", "ca", ca, e));
+  TEST_ASSERT_TRUE(cfgrules::validateWifiEnterprise("peap", "work", "alice", "pw", "unverified", "", e));
+  TEST_ASSERT_FALSE(cfgrules::validateWifiEnterprise("peap", "work", "alice", "pw", "ca", "", e));
+  TEST_ASSERT_EQUAL_STRING("wifiEapCa", e.field.c_str());
+  TEST_ASSERT_FALSE(cfgrules::validateWifiEnterprise("peap", "work", "", "pw", "ca", ca, e));
+  TEST_ASSERT_FALSE(cfgrules::validateWifiEnterprise("peap", "work", "alice", "", "ca", ca, e));
+  TEST_ASSERT_FALSE(cfgrules::validateWifiEnterprise("peap", "work", "alice", "pw", "other", ca, e));
+  TEST_ASSERT_FALSE(cfgrules::validateWifiEnterprise("peap", std::string(33, 's'), "alice", "pw", "ca", ca, e));
+  TEST_ASSERT_FALSE(cfgrules::validateWifiEnterprise("peap", "work", std::string(128, 'u'), "pw", "ca", ca, e));
+  TEST_ASSERT_FALSE(cfgrules::validateWifiEnterprise("peap", "work", "alice", "pw", "ca", "bad", e));
+  TEST_ASSERT_FALSE(cfgrules::validateWifiEnterprise("peap", "work", "alice", "pw", "ca", std::string(3501, 'a'), e));
+}
+
 void test_panel_width_product_must_fit_the_envelope() {
   cfgrules::ConfigError e;
   TEST_ASSERT_TRUE(cfgrules::validateMatrixGeometry(32, 1, e));
@@ -566,6 +583,7 @@ int main(int, char**) {
   RUN_TEST(test_ip_split_is_absent_without_a_suffix);
   RUN_TEST(test_static_ip_without_mask_rejected);
   RUN_TEST(test_inverted_brightness_window_rejected);
+  RUN_TEST(test_enterprise_wifi_requires_credentials_and_explicit_trust);
   RUN_TEST(test_panel_width_product_must_fit_the_envelope);
   RUN_TEST(test_panel_fields_are_range_checked);
   RUN_TEST(test_wiring_enums_are_named_not_numbered);

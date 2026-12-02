@@ -17,6 +17,7 @@ namespace {
 
 struct MockSink : backup::RestoreSink {
   std::string wifiSsid, wifiPass, systemJson, settingsJson, appLoopJson;
+  backup::WifiConfig wifi;
   std::string radioJson, originsJson;
   bool originsAfterFiles = false;
   bool committed = false;
@@ -32,9 +33,10 @@ struct MockSink : backup::RestoreSink {
   unsigned aborts = 0;
   unsigned commits = 0;
 
-  bool applyWifi(const std::string& ssid, const std::string& pass, std::string&) override {
-    wifiSsid = ssid;
-    wifiPass = pass;
+  bool applyWifi(const backup::WifiConfig& config, std::string&) override {
+    wifi = config;
+    wifiSsid = config.ssid;
+    wifiPass = config.password;
     return true;
   }
   bool applySystem(const std::string& json, std::string&) override {
@@ -183,6 +185,21 @@ void entry(backup::RestoreApplier& applier, const std::string& name,
   applier.onEntryStart(name, static_cast<uint32_t>(data.size()));
   applier.onEntryData(reinterpret_cast<const uint8_t*>(data.data()), data.size());
   applier.onEntryEnd(crcOk);
+}
+
+void test_enterprise_wifi_backup_is_staged_with_all_fields() {
+  MockSink sink;
+  backup::RestoreApplier applier(sink);
+  entry(applier, "manifest.json", R"({"app":"awtrix-ng","backupFormat":1})");
+  entry(applier, "config/wifi.json",
+        R"({"wifiSsid":"work","wifiPass":"old","wifiAuth":"peap","wifiEapUser":"alice","wifiEapPass":"pw","wifiEapTrust":"ca","wifiEapCa":"certificate"})");
+  applier.onArchiveEnd();
+  TEST_ASSERT_EQUAL_INT(1, applier.result().wifi);
+  TEST_ASSERT_EQUAL_STRING("peap", sink.wifi.auth.c_str());
+  TEST_ASSERT_EQUAL_STRING("alice", sink.wifi.user.c_str());
+  TEST_ASSERT_EQUAL_STRING("pw", sink.wifi.eapPassword.c_str());
+  TEST_ASSERT_EQUAL_STRING("ca", sink.wifi.trust.c_str());
+  TEST_ASSERT_EQUAL_STRING("certificate", sink.wifi.ca.c_str());
 }
 
 void test_settings_backups_migrate_old_bars_and_preserve_separate_new_bars() {
@@ -522,6 +539,7 @@ void tearDown() {}
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_routes_every_category);
+  RUN_TEST(test_enterprise_wifi_backup_is_staged_with_all_fields);
   RUN_TEST(test_settings_backups_migrate_old_bars_and_preserve_separate_new_bars);
   RUN_TEST(test_an_empty_settings_backup_restores_both_default_weekday_bars);
   RUN_TEST(test_asset_files_written_to_absolute_paths);

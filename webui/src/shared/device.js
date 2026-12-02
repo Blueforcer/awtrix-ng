@@ -124,7 +124,7 @@ function applyGpioCaps(c){
 const PINKEYS=['pinMatrix','pinBtnLeft','pinBtnSelect','pinBtnRight','pinBattery','pinLdr',
   'pinBuzzer','pinI2cSda','pinI2cScl','pinDfRx','pinDfTx','pinI2sBclk','pinI2sLrclk','pinI2sDout',
   'pinI2sMclk','pinAmpEnable'];
-const REBOOT_KEYS=new Set(['wifiSsid','wifiPass','netStatic','ip','gateway','subnet','dns1','dns2',
+const REBOOT_KEYS=new Set(['wifiSsid','wifiPass','wifiAuth','wifiEapUser','wifiEapPass','wifiEapTrust','wifiEapCa','netStatic','ip','gateway','subnet','dns1','dns2',
   'wifiConnectTimeout','hostname','webPort','mqttEnabled','mqttHost','mqttPort','mqttUser',
   'mqttPass','mqttPrefix','statsInterval','dfplayer','scriptingEnabled'].concat(PINKEYS));
 //linux:begin

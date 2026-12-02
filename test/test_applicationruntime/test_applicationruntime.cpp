@@ -12,6 +12,7 @@
 #include "core/remote/RemoteWire.h"
 #include "core/script/RestoreScripts.h"
 #include "core/apps/DefaultApps.h"
+#include "core/apps/builtin/IpAddressApp.h"
 #include "core/apps/builtin/TimeApp.h"
 #include "core/script/ScriptService.h"
 #include "media/AwtrixFontAdapter.h"
@@ -276,6 +277,24 @@ void test_an_added_app_is_listed_and_drawn() {
   r.frame(0);
   TEST_ASSERT_EQUAL_STRING("Status", engine.currentAppId().c_str());
   TEST_ASSERT_EQUAL_HEX32(0x0A0B0C, r.runtime.canvas().getPixel(10, 3));
+}
+
+void test_ip_app_can_be_shown_and_disabled_in_rotation() {
+  IpAddressApp ip;
+  Rig r([&](AppRegistry& apps) { apps.add(&ip); });
+  auto& engine = r.runtime.engine();
+  engine.state().runtime().wifi.phase = net::LinkPhase::Connected;
+  engine.state().runtime().wifi.endpoint = "10.0.0.7";
+  engine.state().settings().autoTransition = false;
+  TEST_ASSERT_EQUAL_STRING("IP", engine.knownApps().back().c_str());
+  Command show(CommandType::SwitchApp);
+  show.payload = "{\"name\":\"IP\",\"fast\":true}";
+  TEST_ASSERT_TRUE(engine.submit(show));
+  r.frame(0);
+  TEST_ASSERT_EQUAL_STRING("IP", engine.currentAppId().c_str());
+  TEST_ASSERT_TRUE(test::findText(r.runtime.canvas(), awtrixFont(), "10.0.0").found());
+  engine.setAppEnabled("IP", false);
+  TEST_ASSERT_FALSE(engine.isEnabled("IP"));
 }
 
 void test_a_replaced_app_keeps_its_place_and_a_removed_one_leaves() {
@@ -620,6 +639,7 @@ int main(int, char**) {
   RUN_TEST(test_clock_frame_matches_the_registered_render_pipeline);
   RUN_TEST(test_registered_builtins_and_effects_are_available);
   RUN_TEST(test_an_added_app_is_listed_and_drawn);
+  RUN_TEST(test_ip_app_can_be_shown_and_disabled_in_rotation);
   RUN_TEST(test_a_replaced_app_keeps_its_place_and_a_removed_one_leaves);
   RUN_TEST(test_wakeup_notification_preserves_the_users_power_setting);
   RUN_TEST(test_power_and_moodlight_take_precedence_over_platform_frames);

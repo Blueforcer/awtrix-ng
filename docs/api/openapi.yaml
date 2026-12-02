@@ -2432,7 +2432,10 @@ paths:
       tags: [system]
       summary: Device configuration (network, MQTT, NTP, auth, hardware)
       description: |
-        Secrets (`wifiPass`, `mqttPass`, `authPass`) are omitted from the response (every other configuration field is returned) unless `?secrets=1` is passed, which includes them so a backup can round-trip the wifi/MQTT/auth credentials. In setup mode, any `secrets` query parameter makes the whole request fail with `403 forbidden`. A request for secrets from a web page of another site answers `403 forbiddenOrigin` and carries no CORS headers.
+        Secrets are omitted from the response unless `?secrets=1` is passed, which includes them for backup.
+        See SystemConfig for the secret fields. In setup mode, any `secrets` query parameter makes
+        the whole request fail with `403 forbidden`. A request for secrets from a web page of
+        another site answers `403 forbiddenOrigin` and carries no CORS headers.
       parameters:
         - name: secrets
           in: query
@@ -2454,20 +2457,19 @@ paths:
       tags: [system]
       summary: "Update device configuration (partial. Most changes apply after reboot)"
       description: |
-        In setup mode only string fields `wifiSsid`, `wifiPass` and
-        `hostname` are accepted. Other fields, duplicate fields and malformed
-        setup bodies are refused with `403 forbidden`.
+        In setup mode only the Wi-Fi credentials and `hostname` are accepted as strings.
+        The exact field list is in the setup allow-list in the error reference.
+        Other fields, duplicate fields and malformed setup bodies are refused with `403 forbidden`.
 
         Partial merge. Every numeric field is range/type checked BEFORE
         anything is stored, with the ranges given in `SystemConfig`. The first
         offender is rejected with `422 validationFailed` and `field` naming it,
         and nothing is saved.
 
-        Unknown keys are ignored and strings are not range-checked.
+        Unknown keys are ignored. Enterprise Wi-Fi fields are validated together.
 
-        The three secret fields honor skip-empty: sending `""` for `wifiPass`,
-        `mqttPass` or `authPass` leaves the stored secret alone rather than
-        clearing it. Non-secret strings can be cleared with `""`.
+        Secret fields honor skip-empty: sending `""` leaves the stored secret alone rather
+        than clearing it. Non-secret strings can be cleared with `""`.
       requestBody:
         required: true
         content:
@@ -4312,7 +4314,35 @@ components:
           type: string
           default: ""
           writeOnly: true
-          description: "Secret: omitted from GET. An empty string is ignored on PUT."
+          description: "Secret: omitted from GET unless secrets=1. An empty string is ignored on PUT."
+        wifiAuth:
+          x-only: [esp32, esp32-s3]
+          type: string
+          enum: [personal, peap]
+          default: personal
+          description: Personal or open Wi-Fi, or WPA2-Enterprise with PEAP.
+        wifiEapUser:
+          x-only: [esp32, esp32-s3]
+          type: string
+          default: ""
+          description: Enterprise username, at most 127 bytes without NUL. Required for PEAP.
+        wifiEapPass:
+          x-only: [esp32, esp32-s3]
+          type: string
+          default: ""
+          writeOnly: true
+          description: "Enterprise password, at most 127 bytes without NUL. Required for PEAP. Secret: omitted from normal GET; an empty string on PUT keeps the stored password."
+        wifiEapTrust:
+          x-only: [esp32, esp32-s3]
+          type: string
+          enum: [ca, unverified]
+          default: ca
+          description: Verify the certificate chain against a dedicated CA, or explicitly disable verification. Server name and certificate dates are not checked.
+        wifiEapCa:
+          x-only: [esp32, esp32-s3]
+          type: string
+          default: ""
+          description: PEM CA certificate, at most 3500 bytes. Required when PEAP uses CA verification.
         netStatic: { type: boolean, default: false, description: static IP instead of DHCP }
         ip: { type: string, default: "", description: "Dotted quad, optionally with a CIDR suffix (192.168.1.50/24) that is split and stored as ip + subnet." }
         gateway: { type: string, default: "" }
@@ -4607,7 +4637,7 @@ components:
         pinAmpEnable: { x-only: [esp32-s3], type: integer, description: "Amplifier enable, held HIGH from boot (NS4168 CTRL, MAX98357A SD). Needs the three pinI2s* lines set" }
     SystemConfigRead:
       description: |
-        The configuration as returned by GET/PUT: identical to SystemConfig minus the three secrets, which are never read back.
+        The configuration as returned by PUT or a normal GET, without secret fields.
       allOf:
         - $ref: "#/components/schemas/SystemConfig"
       not:

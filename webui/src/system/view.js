@@ -55,6 +55,8 @@ async function viewSystem(view){
     if(S.gpio)applyGpioCaps(S.gpio);
   }
   LIGHT_KEYS.forEach(k=>SYSF[k].g=hasLight()?'hw':'hidden');
+  ['wifiAuth','wifiEapUser','wifiEapPass','wifiEapTrust','wifiEapCa'].forEach(k=>
+    SYSF[k].g=('wifiAuth' in data)?'wifi':'hidden');
   SYSF.dfplayer.g=data.pinDfRx>=0&&data.pinDfTx>=0?'sndhw':'hidden';
   //linux:begin
   Object.keys(SYSF).forEach(k=>{if(SYSF[k].g==='hw'&&k!=='lowBatteryThreshold')SYSF[k].g='hidden';});
@@ -71,7 +73,7 @@ async function viewSystem(view){
     SYSF.bootSound.g=g(S.bootSound);
     //linux:end
   }
-  ['wifiPass','mqttPass','authPass'].forEach(k=>{if(!(k in data))data[k]='';});
+  ['wifiPass','wifiEapPass','mqttPass','authPass'].forEach(k=>{if(!(k in data))data[k]='';});
   S.sh=await sh;
   (S.ap?provisioningPage:systemPage)(view,data);
 }
@@ -102,7 +104,9 @@ function systemSettingsPage(view,data){
 function provisioningPage(view,data){
   view.append(el('div',{class:'banner blue'},'📶 ',t('apbanner')));
   const page=systemSettingsPage(view,data);
-  const fields=Object.fromEntries(['wifiSsid','wifiPass','hostname'].map(k=>[k,SYSF[k]]));
+  const keys=['wifiSsid','wifiPass','hostname'];
+  if('wifiAuth' in data)keys.splice(2,0,'wifiAuth','wifiEapUser','wifiEapPass','wifiEapTrust','wifiEapCa');
+  const fields=Object.fromEntries(keys.map(k=>[k,SYSF[k]]));
   const mac=S.stats?.macAddress;
   const lead=mac?[actionRow(t('mac'),t('macH'),[el('b',null,mac)])]:[];
   renderSettingsInto(page,data,fields,[['wifi','grpWifi','grpWifiH',lead]]);

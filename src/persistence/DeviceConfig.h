@@ -18,6 +18,8 @@ namespace awtrix {
 struct DeviceConfig : PlatformConfig {
   std::string wifiSsid;
   std::string wifiPass;
+  std::string wifiAuth = "personal", wifiEapUser, wifiEapPass, wifiEapCa;
+  std::string wifiEapTrust = "ca";
   bool netStatic = false;
   std::string ip, gateway, subnet, dns1, dns2;
   long wifiConnectTimeout = 15000;

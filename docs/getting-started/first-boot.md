@@ -76,6 +76,13 @@ banner that asks you to connect to Wi-Fi.
    `http://kitchen-clock.local` instead of a number that may change.
 4. Press **Save**.
 
+<!-- only esp32 esp32-s3 -->
+For a WPA2-Enterprise network, choose **WPA2-Enterprise (PEAP)** under **Wi-Fi security** and
+enter the enterprise username and password. Choose **Verify using a dedicated CA** and paste the
+CA certificate supplied by your network administrator. See the
+[security limitations](../reference/system.md#wi-fi) before choosing an unverified connection.
+<!-- /only -->
+
 If your network only admits known devices, add the **MAC address** at the top of the Wi-Fi
 section to your router's list first.
 
@@ -114,8 +121,8 @@ While someone is connected to the hotspot, the retries pause.
 
 ## What works in setup mode
 
-The setup hotspot is only for Wi-Fi setup. You can save your Wi-Fi name, Wi-Fi password and
-clock name, restore a backup, read setup information and restart the clock.
+The setup hotspot is only for Wi-Fi setup. You can save your Wi-Fi details and clock name, restore
+a backup, read setup information and restart the clock.
 Logs, scripts, file lists, other uploads, resetting and sleep are refused until the clock
 is on your network. The complete list is in [Setup mode lockdown](../reference/errors.md#provisioning-lockdown-403). These also need your network:
 

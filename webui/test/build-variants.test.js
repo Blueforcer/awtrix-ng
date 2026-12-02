@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { boot, goto } = require('./harness');
+const { boot, goto, flush } = require('./harness');
 
 const header = fs.readFileSync(path.join(__dirname, '../../src/transport/http/WebUiAsset.h'), 'utf8');
 function asset(name) {
@@ -38,5 +38,36 @@ function asset(name) {
       window.close();
     }
   }
+  const { window, store } = await boot({
+    device: { ipAddress: '0.0.0.0' },
+    system: { wifiSsid: '', wifiAuth: 'personal', wifiEapUser: '', wifiEapTrust: 'ca',
+      wifiEapCa: '', hostname: '' }
+  });
+  try {
+    await goto(window, '#/system');
+    const row = key => [...window.document.querySelectorAll('.frow')]
+      .find(node => node.querySelector('.key')?.textContent === key);
+    assert.equal(row('wifiEapUser').style.display, 'none');
+    const select = row('wifiAuth').querySelector('select');
+    select.value = 'peap';
+    select.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(row('wifiEapUser').style.display, '');
+    const set = (key, selector, value) => {
+      const input = row(key).querySelector(selector);
+      input.value = value;
+      input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    };
+    set('wifiSsid', 'input', 'work');
+    set('wifiEapUser', 'input', 'alice');
+    set('wifiEapPass', 'input', 'password');
+    set('wifiEapTrust', 'select', 'unverified');
+    window.document.querySelector('#savebar button.pri').click();
+    await flush();
+    assert.equal(store.systemPut.wifiAuth, 'peap');
+    assert.equal(store.systemPut.wifiEapUser, 'alice');
+    assert.equal(store.systemPut.wifiEapPass, 'password');
+    assert.equal(store.systemPut.wifiEapTrust, 'unverified');
+    assert.equal('wifiPass' in store.systemPut, false);
+  } finally { window.close(); }
   console.log('build variants: ESP32 and Linux system pages passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

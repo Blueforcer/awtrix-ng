@@ -205,7 +205,7 @@ of these names, and the clock shows them one after the other, again and again.
 
 Until you arrange the rotation yourself, it runs in this order:
 
-1. the built-in apps: <!-- only esp32 esp32-s3 -->**Time, Date, Temperature, Humidity, Battery**<!-- /only --><!-- only tc002 -->**Time, Status**<!-- /only -->,
+1. the built-in apps: <!-- only esp32 esp32-s3 -->**Time, Date, Temperature, Humidity, Battery, IP**<!-- /only --><!-- only tc002 -->**Time, Status**<!-- /only -->,
 2. your pushed apps, in the order they first arrived,
 3. your scripts, in the order you installed them.
 
@@ -264,10 +264,14 @@ These apps come with the clock. You arrange them and switch them off like any ot
 | `Temperature` | thermometer icon and the measured temperature | a temperature sensor |
 | `Humidity` | droplet icon and the measured humidity | a sensor that measures humidity |
 | `Battery` | battery icon and charge in percent | a board with a battery connection |
+| `IP` | the Wi-Fi address, or `NO WIFI` while disconnected | – |
 
 Without the needed hardware, `Temperature`, `Humidity` and `Battery` do not exist. They are not in
 the rotation, not in `GET /api/v1/apps`, and naming them in an order call does nothing. See
 [Power & battery](power.md).
+
+The IP address scrolls when it does not fit. If the rotation moves on before you can read it,
+increase the app duration under **Display → App rotation**.
 <!-- /only -->
 <!-- only tc002 -->
 | App | Shows |

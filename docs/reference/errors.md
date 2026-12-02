@@ -362,7 +362,7 @@ While AWTRIX is in **setup mode**, these are the only available routes:
 | `GET` | `/`, `/index.html` | Setup page |
 | `GET` | `/api/v1/device`, `/api/v1/capabilities`, `/api/v1/system` | Device and setup information, without secrets |
 | `GET` | `/api/v1/system/wifi-scan` | Wi-Fi scan |
-| `PUT` | `/api/v1/system` | Only the string fields `wifiSsid`, `wifiPass` and `hostname` |
+| `PUT` | `/api/v1/system` | Only the string fields `wifiSsid`, `wifiPass`, `hostname`<!-- only esp32 esp32-s3 -->, `wifiAuth`, `wifiEapUser`, `wifiEapPass`, `wifiEapTrust` and `wifiEapCa`<!-- /only --> |
 | `POST` | `/api/v1/device/reboot` | Restart |
 | `POST` | `/api/v1/restore` | [Backup restore](http.md#post-apiv1restore), Wi-Fi included |
 

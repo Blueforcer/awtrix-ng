@@ -14,7 +14,8 @@ struct PlatformConfig {
   bool gpioConfigurable = true;
   constexpr bool offers(ConfigNeed need) const {
     return need == ConfigNeed::None ||
-           (need == ConfigNeed::Panel ? panelConfigurable : gpioConfigurable);
+           (need == ConfigNeed::Panel && panelConfigurable) ||
+           (need == ConfigNeed::Gpio && gpioConfigurable);
   }
   bool offers(std::string_view key) const;
   bool validate(cfgrules::ConfigError& error) const;

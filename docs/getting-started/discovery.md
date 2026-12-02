@@ -24,7 +24,10 @@ Each time the clock starts, it shows its address for a few seconds after the sta
 The address only appears when the clock is connected to your Wi-Fi. Without Wi-Fi it shows only
 the version. You can already reach the clock while the address is shown.
 
-Missed it? Unplug the clock and plug it back in, or use one of the ways below.
+<!-- only esp32 esp32-s3 -->
+The **IP** app also shows the address in the rotation. Use the left and right buttons to find it,
+or select **Show** beside it on the **Apps** tab of the web UI.
+<!-- /only -->
 
 <!-- only tc002 -->
 The [Status app](../guides/device-controls.md#the-status-app) shows the address at any time. The

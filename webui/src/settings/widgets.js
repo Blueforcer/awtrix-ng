@@ -175,6 +175,12 @@ const WIDGETS={
       get:()=>{try{return JSON.parse(input.value);}catch(e){return input.value;}},
       set:v=>input.value=typeof v==='string'?v:JSON.stringify(v)};
   },
+  multiline(ctl,def,value,onInput){
+    const input=el('textarea',{value:value??'',rows:5,spellcheck:'false'});
+    input.addEventListener('input',onInput);
+    ctl.append(input);
+    return{input,get:()=>input.value,set:v=>input.value=v??''};
+  },
   text(ctl,def,value,onInput,key){
     const input=el('input',{type:'text',value:value??'',placeholder:def.ph||null});
     if(def.list){
@@ -292,7 +298,7 @@ function settingsPage(view,saveFn,afterSave){
   function addFields(fields){
     fields.forEach(f=>{
       allFields.push(f);
-      f.row.querySelectorAll('input,select').forEach(i=>i.addEventListener('input',update));
+      f.row.querySelectorAll('input,select,textarea').forEach(i=>i.addEventListener('input',update));
     });
     update();
   }

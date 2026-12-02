@@ -66,6 +66,29 @@ static void restores_system_config_without_tls_fields() {
   TEST_ASSERT_FALSE(api::present(api::memberValue(api::JsonReader(json), "mqttTlsPin")));
 }
 
+static void enterprise_config_is_atomic_redacted_and_preserved_on_system_restore() {
+  DeviceConfig config;
+  sysconfig::ApplyError error;
+  int applied = 0;
+  TEST_ASSERT_TRUE(sysconfig::apply(config, api::JsonReader(
+      R"({"wifiSsid":"work","wifiAuth":"peap","wifiEapUser":"alice","wifiEapPass":"pw","wifiEapTrust":"unverified"})"),
+      applied, error));
+  TEST_ASSERT_EQUAL_STRING("peap", config.wifiAuth.c_str());
+  TEST_ASSERT_FALSE(sysconfig::apply(config, api::JsonReader(R"({"wifiEapTrust":"ca"})"),
+                                    applied, error));
+  TEST_ASSERT_EQUAL_STRING("unverified", config.wifiEapTrust.c_str());
+  TEST_ASSERT_TRUE(sysconfig::apply(config, api::JsonReader(
+      R"({"wifiAuth":"personal","wifiEapUser":"other","hostname":"restored"})"),
+      applied, error, sysconfig::Origin::Restore));
+  TEST_ASSERT_EQUAL_STRING("peap", config.wifiAuth.c_str());
+  TEST_ASSERT_EQUAL_STRING("alice", config.wifiEapUser.c_str());
+  TEST_ASSERT_EQUAL_STRING("pw", config.wifiEapPass.c_str());
+  std::string json;
+  api::JsonWriter writer(json);
+  writer.beginObject(); config.write(writer); writer.endObject();
+  TEST_ASSERT_FALSE(api::present(api::memberValue(api::JsonReader(json), "wifiEapPass")));
+}
+
 static void discovery_omits_platform_entities() {
   ha::DiscoveryContext context;
   context.prefix = "test-device";
@@ -103,6 +126,7 @@ int main() {
   RUN_TEST(excludes_platform_keys_from_reads_and_writes);
   RUN_TEST(restores_supported_preferences_from_a_tc002_backup);
   RUN_TEST(restores_system_config_without_tls_fields);
+  RUN_TEST(enterprise_config_is_atomic_redacted_and_preserved_on_system_restore);
   RUN_TEST(discovery_omits_platform_entities);
   RUN_TEST(linear_panel_preserves_calibration_and_brightness);
   return UNITY_END();

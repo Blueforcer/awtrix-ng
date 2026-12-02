@@ -6,6 +6,11 @@
 #define AWTRIX_CFG_FIELDS(X)                   \
   X(wifiSsid, "ssid", 0, None)                 \
   X(wifiPass, "wpass", 1, None)                \
+  X(wifiAuth, "wauth", 0, WifiEnterprise)      \
+  X(wifiEapUser, "weapuser", 0, WifiEnterprise) \
+  X(wifiEapPass, "weappass", 1, WifiEnterprise) \
+  X(wifiEapCa, "weapca", 0, WifiEnterprise)    \
+  X(wifiEapTrust, "weaptrust", 0, WifiEnterprise) \
   X(netStatic, "netstatic", 0, None)           \
   X(ip, "ip", 0, None)                         \
   X(gateway, "gw", 0, None)                    \

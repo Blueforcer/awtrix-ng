@@ -74,7 +74,7 @@ page:
 ```
 <!-- /only -->
 
-`wifiPass`, `mqttPass`<!-- only tc002 --> and `authPass`<!-- /only --><!-- only esp32 esp32-s3 -->, `authPass` and `scriptHostKey`<!-- /only --> are **secrets** and are left out of a normal `GET`. Add
+`wifiPass`, `mqttPass`<!-- only tc002 --> and `authPass`<!-- /only --><!-- only esp32 esp32-s3 -->, `wifiEapPass`, `authPass` and `scriptHostKey`<!-- /only --> are **secrets** and are left out of a normal `GET`. Add
 `?secrets=1` – `GET /api/v1/system?secrets=1` – to get them too. The web UI's backup export uses
 this so that you can restore the backup later. In setup mode any `secrets` query parameter is refused with `403 forbidden`, because
 anyone nearby can join the open setup hotspot. A `PUT` answer never contains the secrets.
@@ -159,7 +159,7 @@ You can switch a feature on only when it has what it needs. Otherwise you get `4
 `wifiSsid` cannot be emptied with `PUT` (`422`, `field: wifiSsid`), because an empty network name
 sends AWTRIX into setup mode. The error points you to `POST /api/v1/device/factory-reset`.
 
-An empty value for one of the three secrets is ignored and the stored secret stays. So a `PUT` can
+An empty value for a secret is ignored and the stored secret stays. So a `PUT` can
 set or change a password, but never delete one. To stop using a feature, switch it off. To delete
 all stored secrets, use `POST /api/v1/device/factory-reset`.
 
@@ -187,8 +187,15 @@ key. See [Panel](#panel-and-orientation).
 
 | Key | Type | Range | Default | Effect | Reboot |
 |---|---|---|---|---|---|
-| `wifiSsid` | string | - | `""` | Network name to join. Cannot be emptied with `PUT` (see above). Not checked for format. | yes |
-| `wifiPass` | string | - | `""` | Wi-Fi password. **Secret**: never returned; an empty value on write keeps the stored one. | yes |
+| `wifiSsid` | string | - | `""` | Network name to join. Cannot be emptied with `PUT` (see above).<!-- only esp32 esp32-s3 --> PEAP requires 1–32 bytes without NUL.<!-- /only --> | yes |
+| `wifiPass` | string | - | `""` | Wi-Fi password. **Secret**: omitted from normal reads; an empty value on write keeps the stored one. | yes |
+<!-- only esp32 esp32-s3 -->
+| `wifiAuth` | string | `personal`, `peap` | `personal` | Select personal or open Wi-Fi, or WPA2-Enterprise with PEAP. | yes |
+| `wifiEapUser` | string | 1–127 bytes | `""` | Enterprise username. Used as both the outer identity and the login. | yes |
+| `wifiEapPass` | string | 1–127 bytes | `""` | Enterprise password. **Secret**: omitted from normal reads; an empty value on write keeps the stored one. | yes |
+| `wifiEapTrust` | string | `ca`, `unverified` | `ca` | Verify the server certificate chain against the supplied CA, or explicitly disable verification. | yes |
+| `wifiEapCa` | string | PEM, up to 3500 bytes | `""` | CA certificate for enterprise Wi-Fi. An empty value clears it. | yes |
+<!-- /only -->
 | `netStatic` | bool | - | `false` | `false` = get the address from the router (DHCP). A fixed address is used only when `netStatic` is `true` **and** `ip` is set. | <!-- only esp32 esp32-s3 -->yes<!-- /only --><!-- only tc002 -->no<!-- /only --> |
 | `ip` | string | dotted quad, optional `/0`–`/32` suffix | `""` | Fixed IP address. You can add the mask as a suffix: `192.168.1.50/24` is stored as `ip` + `subnet` (sending a `subnet` in the same request as well is a `422`). With `netStatic: true` but an empty `ip`, AWTRIX stays on DHCP. Invalid values are rejected with `422`; `""` leaves it unset. | <!-- only esp32 esp32-s3 -->yes<!-- /only --><!-- only tc002 -->no<!-- /only --> |
 | `gateway` | string | dotted quad | `""` | Gateway (router) address. Also used as DNS server when `dns1` is empty. | <!-- only esp32 esp32-s3 -->yes<!-- /only --><!-- only tc002 -->no<!-- /only --> |
@@ -203,6 +210,14 @@ curl -X PUT http://<awtrix-ip>/api/v1/system \
   -H "Content-Type: application/json" \
   -d '{"wifiSsid":"MyNetwork","wifiPass":"secret123"}'
 ```
+
+<!-- only esp32 esp32-s3 -->
+For PEAP, set `wifiSsid`, `wifiAuth`, `wifiEapUser`, `wifiEapPass` and `wifiEapTrust` together.
+When `wifiEapTrust` is `ca`, also supply `wifiEapCa`. Use a dedicated CA for the authentication
+server: the clock checks the certificate chain but does not check the server name or certificate
+dates. `unverified` skips certificate verification and exposes your credentials to an impostor.
+Keep the setup hotspot and your backup file private because they carry Wi-Fi credentials.
+<!-- /only -->
 
 A fixed address needs `netStatic` and `ip` together:
 
@@ -307,8 +322,8 @@ curl -u admin:hunter2 -X PUT http://<awtrix-ip>/api/v1/system \
     Wi-Fi details. Set AWTRIX up somewhere you trust and connect it to your Wi-Fi soon.
 
     A login you switched on also applies in setup mode. In setup mode AWTRIX answers only a few
-    requests: the setup page, device/setup status, `PUT /api/v1/system` with only `wifiSsid`,
-    `wifiPass` and `hostname`, `POST /api/v1/device/reboot` and restoring a backup
+    requests: the setup page, device/setup status, `PUT /api/v1/system` with Wi-Fi credentials
+    and `hostname`, `POST /api/v1/device/reboot` and restoring a backup
     (`POST /api/v1/restore`). Logs, scripts, file lists, secrets export and other uploads answer
     `403`. See the
     [setup allow-list](errors.md#provisioning-lockdown-403).

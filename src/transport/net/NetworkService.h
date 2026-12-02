@@ -28,6 +28,7 @@ class NetworkService {
   void retryJoinFromAp(uint32_t nowMs);
   void roamIfWeak(unsigned long nowMs);
   void publishStatus();
+  bool beginJoin();
 
   net::LinkStatus* status_ = nullptr;
   bool apMode_ = false;
@@ -37,6 +38,8 @@ class NetworkService {
   unsigned long lastRoamMs_ = 0;
   int weakChecks_ = 0;
   const DeviceConfig* cfg_ = nullptr;
+  bool enterpriseEnabled_ = false;
+  std::string enterpriseCa_;
   std::function<void()> onJoinedFromAp_;
   DNSServer dns_;
 };
