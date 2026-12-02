@@ -12,6 +12,7 @@ class MqttSocket {
   Client& socket();
   bool connecting() const { return connecting_; }
   net::ResolveState connectStep(std::function<bool()> connect);
+  net::LinkError error() const { return transport_ ? transport_->error() : net::LinkError::None; }
  private:
   WiFiClient wifi_;
   IMqttTransport* transport_ = nullptr;

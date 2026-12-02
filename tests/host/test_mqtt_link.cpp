@@ -95,8 +95,10 @@ class Transport final : public awtrix::IMqttTransport {
     return handshake() ? awtrix::net::ResolveState::Ready : awtrix::net::ResolveState::Failed;
   }
   void shutdown() override { pending = false; broker.stop(); }
+  awtrix::net::LinkError error() const override { return failure; }
   Broker broker;
   bool pending = false;
+  awtrix::net::LinkError failure = awtrix::net::LinkError::None;
 };
 
 struct Rig {
@@ -254,6 +256,26 @@ int main() {
     check(lost.tick(3000) && lost.transport.broker.attempts == 2,
           "the next network starts a fresh attempt");
   }
+  {
+    Rig untrusted(base);
+    untrusted.transport.broker.accept = false;
+    untrusted.transport.failure = LinkError::BrokerNotTrusted;
+    check(!untrusted.tick(1000) && untrusted.status.error == LinkError::BrokerNotTrusted &&
+              untrusted.status.attempts == 1 && untrusted.status.retryInMs > 0,
+          "a handshake the transport refused reports the transport's reason, not refused");
+  }
+  {
+    Rig rejected(base);
+    rejected.transport.broker.answers = false;
+    check(!rejected.tick(1000) && rejected.status.phase == LinkPhase::Connecting,
+          "the CONNECT is out and the link waits for the CONNACK");
+    rejected.transport.failure = LinkError::CertificateRejected;
+    rejected.transport.broker.stop();
+    check(!rejected.tick(1020) && rejected.status.phase == LinkPhase::Offline &&
+              rejected.status.error == LinkError::CertificateRejected &&
+              rejected.status.attempts == 1 && rejected.status.retryInMs > 0,
+          "a transport that names its failure ends the CONNACK wait at once");
+  }
   const std::pair<uint8_t, LinkError> refusals[] = {
       {MQTT_CONNECT_BAD_PROTOCOL, LinkError::Rejected},
       {MQTT_CONNECT_BAD_CLIENT_ID, LinkError::Rejected},
@@ -269,5 +291,6 @@ int main() {
               refused.status.retryInMs > 0 && !refused.transport.broker.connected(),
           "CONNACK code " + std::to_string(code) + " maps to its error and backs off");
   }
-  std::puts("mqtt link: network loss, refresh, backoff, pending handshake and CONNACK wait passed");
+  std::puts("mqtt link: network loss, refresh, backoff, pending handshake, transport failures and "
+            "CONNACK wait passed");
 }

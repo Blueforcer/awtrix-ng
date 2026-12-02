@@ -253,6 +253,33 @@ function brokerTrustRows(page){
     'Not trusted. Compare the SHA-256 with your broker.',[fp,trust]);
   const cRow=actionRow('Broker CA',
     'Replaces public CAs and trusted certificates.',[ca,up,cDel,cIn]);
+  // One file with certificate and key, or one file each: the PEM blocks tell them apart.
+  const kIn=el('input',{type:'file',accept:'.pem,.crt,.cer,.key',multiple:''});
+  kIn.addEventListener('change',async()=>{
+    const x=(await Promise.all([...kIn.files].map(f=>f.text()))).join('\n');kIn.value='';
+    const blocks=x.match(/-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?-----END \1-----/g)||[];
+    const keys=blocks.filter(b=>/^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(b));
+    const certs=blocks.filter(b=>b.startsWith('-----BEGIN CERTIFICATE-----'));
+    if(keys.length!==1||!certs.length){toast('Pick the certificate and its private key.',false);return;}
+    req('PUT','/api/v1/mqtt/tls/client',{certificate:certs.join('\n'),key:keys[0]}).then(done,toastErr);
+  });
+  const kUp=el('button',null,'Upload');kUp.addEventListener('click',()=>kIn.click());
+  const client=el('div',{class:'badge'});
+  const kDel=armable(el('button',null,t('del')),()=>req('DELETE','/api/v1/mqtt/tls/client').then(done,toastErr));
+  const kRow=actionRow('Client certificate',
+    'For brokers that want one. Pick the certificate and its key.',[client,kUp,kDel,kIn]);
+  function paintClient(c){
+    kDel.style.display=c?'':'none';
+    client.removeAttribute('title');
+    if(!c){client.className='badge';client.replaceChildren('None');return;}
+    if(c.state==='unusable'){client.className='badge bad';client.replaceChildren('Unusable');return;}
+    const name=(/(?:^|,)CN=([^,]*)/.exec(c.subject)||[])[1]||c.subject;
+    const day=new Date(c.notAfter).toLocaleDateString();
+    const when={expiring:'expires ',expired:'expired '}[c.state]||'until ';
+    client.className='badge'+(c.state==='expired'?' bad':c.state==='expiring'?' warn':'');
+    client.title=c.subject+'\nIssued by '+c.issuer;
+    client.replaceChildren(name+' · '+when+day);
+  }
   function paint(d){
     pending=d.pending||'';
     mRow.style.display=pending?'':'none';
@@ -261,8 +288,9 @@ function brokerTrustRows(page){
     ca.className=bad?'badge bad':'badge';
     ca.replaceChildren(bad?'Unusable':d.ca==='uploaded'?'Uploaded':'Public CAs');
     cDel.style.display=bad||d.ca==='uploaded'?'':'none';
+    paintClient(d.client);
   }
-  page.panel.querySelector('#sec-mqtt .rows')?.append(mRow,cRow);
+  page.panel.querySelector('#sec-mqtt .rows')?.append(mRow,cRow,kRow);
   paint({});
   poller(load,5000);
 }

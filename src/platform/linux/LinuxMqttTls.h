@@ -5,18 +5,25 @@
 #include "platform/linux/mqtt/IMqttTransport.h"
 
 namespace awtrix {
-namespace tls { class PeerTrust; }
+namespace tls {
+class PeerTrust;
+class ClientIdentitySlot;
+}
 
-// TLS byte transport for the shared MQTT stack. Trust is checked before any MQTT byte is sent.
+// TLS byte transport for the shared MQTT stack. Trust is checked before any MQTT byte is sent,
+// and the client certificate in identities, if any, is presented only to a trusted broker that
+// asks for one.
 class LinuxMqttTls final : public IMqttTransport, public Client {
  public:
-  explicit LinuxMqttTls(std::shared_ptr<tls::PeerTrust> trust);
+  explicit LinuxMqttTls(std::shared_ptr<tls::PeerTrust> trust,
+                        std::shared_ptr<const tls::ClientIdentitySlot> identities = nullptr);
   ~LinuxMqttTls() override;
   bool valid() const;
   Client& socket() override { return *this; }
   void setPeerName(const std::string& host) override;
   net::ResolveState connectStep(std::function<bool()> handshake) override;
   void shutdown() override;
+  net::LinkError error() const override;
 
   int connect(IPAddress ip, uint16_t port) override;
   int connect(const char* address, uint16_t port) override;

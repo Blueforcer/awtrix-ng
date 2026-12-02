@@ -15,6 +15,7 @@ class MqttSocket {
   net::ResolveState connectStep(Connect connect) {
     return connect() ? net::ResolveState::Ready : net::ResolveState::Failed;
   }
+  static constexpr net::LinkError error() { return net::LinkError::None; }
  private:
   WiFiClient wifi_;
 };

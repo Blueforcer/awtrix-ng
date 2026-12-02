@@ -22,6 +22,8 @@ target_sources(awtrix_host PRIVATE
   "${PROJECT_SOURCE_DIR}/src/platform/linux/tls/ServerIdentity.cpp"
   "${PROJECT_SOURCE_DIR}/src/platform/linux/tls/BrokerTrust.cpp"
   "${PROJECT_SOURCE_DIR}/src/platform/linux/tls/BrokerTrustApi.cpp"
+  "${PROJECT_SOURCE_DIR}/src/platform/linux/tls/ClientIdentity.cpp"
+  "${PROJECT_SOURCE_DIR}/src/platform/linux/tls/ClientCertificate.cpp"
   "${PROJECT_SOURCE_DIR}/src/platform/linux/net/HttpClient.cpp"
   "${PROJECT_SOURCE_DIR}/src/platform/linux/net/HttpGet.cpp"
   "${PROJECT_SOURCE_DIR}/src/platform/linux/net/Multipart.cpp"

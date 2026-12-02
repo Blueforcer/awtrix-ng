@@ -3,13 +3,17 @@
 #include <arpa/inet.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <thread>
@@ -27,6 +31,8 @@
 #include "platform/linux/net/HttpClient.h"
 #include "platform/linux/tls/BrokerTrust.h"
 #include "platform/linux/tls/BrokerTrustApi.h"
+#include "platform/linux/tls/ClientCertificate.h"
+#include "platform/linux/tls/ClientIdentity.h"
 #include "platform/linux/tls/ServerIdentity.h"
 #include "platform/linux/tls/TlsPolicy.h"
 #include "platform/linux/tls/TlsTrust.h"
@@ -68,18 +74,31 @@ struct Pair {
   std::string certificate, key;
 };
 
-// A CA (san empty, issuer null), a self-signed server certificate (issuer null) or one the CA in
-// issuer signed; valid from an hour ago for days.
-Pair issued(const std::string& san, const Pair* issuer, long days = 1) {
-  KeyPtr key(EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256"), EVP_PKEY_free);
+// What issued() makes beyond the subject alternative name: the common name, the extended key
+// usage, an RSA key instead of P-256, and the validity in seconds from now.
+struct Options {
+  std::string commonName;
+  std::string usage;
+  bool rsa = false;
+  size_t rsaBits = 2048;
+  long from = -3600, until = 86400;
+};
+
+// A CA (san empty, issuer null), a self-signed certificate (issuer null) or one the CA in issuer
+// signed, as options say.
+Pair issued(const std::string& san, const Pair* issuer, const Options& options) {
+  KeyPtr key(options.rsa ? EVP_PKEY_Q_keygen(nullptr, nullptr, "RSA", options.rsaBits)
+                         : EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "P-256"),
+             EVP_PKEY_free);
   X509Ptr certificate(X509_new(), X509_free);
   X509_set_version(certificate.get(), X509_VERSION_3);
   static long serial = 1;
   ASN1_INTEGER_set(X509_get_serialNumber(certificate.get()), ++serial);
-  X509_gmtime_adj(X509_getm_notBefore(certificate.get()), -3600);
-  X509_gmtime_adj(X509_getm_notAfter(certificate.get()), days * 86400);
+  X509_gmtime_adj(X509_getm_notBefore(certificate.get()), options.from);
+  X509_gmtime_adj(X509_getm_notAfter(certificate.get()), options.until);
+  const std::string name = !options.commonName.empty() ? options.commonName : san.empty() ? "Test CA" : "server";
   X509_NAME_add_entry_by_txt(X509_get_subject_name(certificate.get()), "CN", MBSTRING_UTF8,
-                             reinterpret_cast<const unsigned char*>(san.empty() ? "Test CA" : "server"), -1, -1, 0);
+                             reinterpret_cast<const unsigned char*>(name.c_str()), -1, -1, 0);
   X509_set_pubkey(certificate.get(), key.get());
   X509Ptr issuerCertificate(nullptr, X509_free);
   KeyPtr issuerKey(nullptr, EVP_PKEY_free);
@@ -101,6 +120,7 @@ Pair issued(const std::string& san, const Pair* issuer, long days = 1) {
   } else {
     add(NID_basic_constraints, "critical,CA:FALSE");
     add(NID_subject_alt_name, san);
+    if (!options.usage.empty()) add(NID_ext_key_usage, options.usage);
   }
   X509_sign(certificate.get(), issuer ? issuerKey.get() : key.get(), EVP_sha256());
   BIO* certificateOut = BIO_new(BIO_s_mem());
@@ -108,6 +128,29 @@ Pair issued(const std::string& san, const Pair* issuer, long days = 1) {
   BIO* keyOut = BIO_new(BIO_s_mem());
   PEM_write_bio_PrivateKey(keyOut, key.get(), nullptr, nullptr, 0, nullptr, nullptr);
   return {pem(certificateOut), pem(keyOut)};
+}
+
+// A CA (san empty, issuer null), a self-signed server certificate (issuer null) or one the CA in
+// issuer signed; valid from an hour ago for days.
+Pair issued(const std::string& san, const Pair* issuer, long days = 1) {
+  Options options;
+  options.until = days * 86400;
+  return issued(san, issuer, options);
+}
+
+// A client certificate the CA in issuer signed for name.
+Pair clientOf(const Pair& issuer, const std::string& name, Options options = {}) {
+  options.commonName = name;
+  return issued("DNS:" + name + ".test", &issuer, options);
+}
+
+std::string commonName(X509* certificate) {
+  const X509_NAME* subject = X509_get_subject_name(certificate);
+  const int index = X509_NAME_get_index_by_NID(subject, NID_commonName, -1);
+  const ASN1_STRING* text = index < 0 ? nullptr : X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subject, index));
+  return text ? std::string(reinterpret_cast<const char*>(ASN1_STRING_get0_data(text)),
+                            static_cast<size_t>(ASN1_STRING_length(text)))
+              : std::string();
 }
 
 std::string fingerprintOf(const Pair& pair) { return fingerprint(readCertificates(pair.certificate).front().get()); }
@@ -163,6 +206,37 @@ struct RawBroker {
     if (listener >= 0) ::close(listener);
   }
 };
+
+// Serves a connection as a broker that wants a client certificate from clientCa, up to TLS
+// version: a client it accepts gets a CONNACK for its CONNECT. shown gets the common name of the
+// certificate the client presented, "" for none; read it once the RawBroker is gone.
+std::function<void(int)> mutualBroker(const Pair& identity, const Pair& clientCa, int version,
+                                      std::vector<std::string>& shown) {
+  return [identity, clientCa, version, &shown](int fd) {
+    timeval patience{3, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &patience, sizeof patience);
+    ContextPtr context(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
+    SSL_CTX_set_max_proto_version(context.get(), version);
+    SSL_CTX_use_certificate(context.get(), readCertificates(identity.certificate).front().get());
+    SSL_CTX_use_PrivateKey(context.get(), readPrivateKey(identity.key).get());
+    X509_STORE_add_cert(SSL_CTX_get_cert_store(context.get()),
+                        readCertificates(clientCa.certificate).front().get());
+    SSL_CTX_set_verify(context.get(), SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
+    SSL* ssl = SSL_new(context.get());
+    SSL_set_fd(ssl, fd);
+    const bool accepted = SSL_accept(ssl) == 1;
+    X509* peer = SSL_get0_peer_certificate(ssl);
+    shown.push_back(accepted && peer ? commonName(peer) : "");
+    uint8_t connect[2];
+    if (accepted && SSL_read(ssl, connect, sizeof connect) == 2) {
+      const uint8_t connack[] = {0x20, 0x02, 0x00, 0x00};
+      SSL_write(ssl, connack, sizeof connack);
+      uint8_t rest;
+      SSL_read(ssl, &rest, 1);  // until the client is done
+    }
+    SSL_free(ssl);
+  };
+}
 
 // The log lines written since mark, which moves on past them.
 std::string logSince(uint32_t& mark) {
@@ -248,10 +322,11 @@ void brokerTrust() {
 
 void brokerTrustApi(const std::filesystem::path& data) {
   BrokerTrust broker("");
-  BrokerTrustApi api(broker);
+  ClientCertificate client((data / "no-client").string(), nullptr);
+  BrokerTrustApi api(broker, client);
   std::string body;
   check(api.handle("GET", "/api/v1/mqtt/tls", "", body) == 200 && has(body, "\"ca\":\"public\"") &&
-            has(body, "\"pending\":null"), "the status: " + body);
+            has(body, "\"pending\":null") && has(body, "\"client\":null"), "the status: " + body);
   check(api.handle("POST", "/api/v1/mqtt/tls", "{}", body) == 405, "the status is read-only");
   check(api.handle("PUT", "/api/v1/mqtt/tls/ca", "{\"certificate\":\"x\"}", body) == 422 &&
             has(body, "invalid certificate") && has(body, "\"field\":\"certificate\""), "a broken CA is refused: " + body);
@@ -291,7 +366,8 @@ void unusableCa(const std::filesystem::path& data) {
   check(host::writeFile((data / "tls" / "mqtt-ca.pem").string(), "not a certificate"), "a broken CA file");
   uint32_t mark = logMark();
   BrokerTrust broker(fingerprintOf(leaf));
-  BrokerTrustApi api(broker);
+  ClientCertificate client((data / "no-client").string(), nullptr);
+  BrokerTrustApi api(broker, client);
   check(broker.ca() == BrokerTrust::Ca::Unusable && !broker.peer()->pinning(), "is unusable, without pinning");
   check(has(logSince(mark), "mqtt: uploaded CA unusable, broker refused"), "and logged");
   std::string body;
@@ -306,7 +382,7 @@ void unusableCa(const std::filesystem::path& data) {
   check(connects(broker.peer(), "localhost", server.port), "and its broker is used");
   check(host::writeFile((data / "tls" / "mqtt-ca.pem").string(), "not a certificate"), "broken again");
   BrokerTrust again("");
-  BrokerTrustApi againApi(again);
+  BrokerTrustApi againApi(again, client);
   check(againApi.handle("DELETE", "/api/v1/mqtt/tls/ca", "", body) == 200 && has(body, "\"ca\":\"public\"") &&
             connects(again.peer(), "localhost", server.port), "deleting it goes back to the public roots: " + body);
   setPublicAnchors(nullptr);
@@ -447,6 +523,270 @@ void brokerAlerts() {
   }
 }
 
+// What an upload must be before AWTRIX presents it: a certificate for client authentication with
+// the key that belongs to it, strong enough for the policy with its chain, and valid now.
+void clientIdentityChecks() {
+  const std::time_t now = std::time(nullptr);
+  std::string field, error;
+  const auto refused = [&](const std::string& certificates, const std::string& key, std::time_t when,
+                           const std::string& part, const std::string& reason) {
+    field.clear();
+    error.clear();
+    return !ClientIdentity::fromPem(certificates, key, when, field, error) && field == part && error == reason;
+  };
+  const auto accepted = [&](const std::string& certificates, const std::string& key, std::time_t when) {
+    return ClientIdentity::fromPem(certificates, key, when, field, error);
+  };
+  const Pair ca = issued("", nullptr), kitchen = clientOf(ca, "kitchen");
+  const std::string encrypted = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIB\n-----END ENCRYPTED PRIVATE KEY-----\n";
+  check(refused(kitchen.certificate, encrypted, now, "key", "expected an unencrypted key"), "an encrypted key: " + error);
+  check(refused("garbage", kitchen.key, now, "certificate", "invalid certificate"), "garbage: " + error);
+  check(refused(kitchen.certificate, "garbage", now, "key", "invalid key"), "a broken key: " + error);
+  check(refused(kitchen.certificate, clientOf(ca, "other").key, now, "key", "key does not match"),
+        "another certificate's key: " + error);
+  check(refused(kitchen.certificate, kitchen.key, now + 2 * 86400, "certificate", "certificate not valid now"),
+        "expired: " + error);
+  check(refused(kitchen.certificate, kitchen.key, now - 2 * 86400, "certificate", "certificate not valid now"),
+        "not yet valid: " + error);
+  Options serverOnly;
+  serverOnly.usage = "serverAuth";
+  const Pair server = clientOf(ca, "server", serverOnly);
+  check(refused(server.certificate, server.key, now, "certificate", "certificate not for client authentication"),
+        "a certificate only for servers: " + error);
+  Options client;
+  client.usage = "clientAuth";
+  const Pair marked = clientOf(ca, "marked", client);
+  check(accepted(marked.certificate, marked.key, now) != nullptr, "one marked for clients: " + error);
+  Options weak;
+  weak.rsa = true;
+  weak.rsaBits = 1024;
+  const Pair small = issued("DNS:small.test", nullptr, weak);
+  check(refused(small.certificate, small.key, now, "certificate", "certificate too weak"), "RSA-1024: " + error);
+  const Pair weakCa = issued("", nullptr, weak), underWeakCa = clientOf(weakCa, "under");
+  check(refused(underWeakCa.certificate + weakCa.certificate, underWeakCa.key, now, "certificate",
+                "certificate too weak"),
+        "a chain OpenSSL would refuse to send is refused at once: " + error);
+  check(accepted(underWeakCa.certificate, underWeakCa.key, now) != nullptr, "the certificate alone is not: " + error);
+  Options rsa;
+  rsa.rsa = true;
+  const Pair rsaClient = clientOf(ca, "rsa", rsa);
+  check(accepted(rsaClient.certificate, rsaClient.key, now) != nullptr, "RSA-2048: " + error);
+  const auto reordered = accepted(ca.certificate + kitchen.certificate, kitchen.key, now);
+  check(reordered && reordered->subject() == "CN=kitchen" && reordered->issuer() == "CN=Test CA",
+        "the certificate of the key leads, wherever it stood: " + error);
+  const std::string until = reordered ? reordered->notAfterText() : "";
+  check(until.size() == 20 && until[4] == '-' && until[10] == 'T' && until.back() == 'Z', "its end in ISO 8601: " + until);
+  check(reordered && std::abs(reordered->notAfter() - reordered->notBefore() - 90000) <= 1, "and in seconds");
+  Options old;
+  old.from = -3 * 86400;
+  old.until = -86400;
+  const Pair expired = clientOf(ca, "expired", old);
+  check(accepted(expired.certificate, expired.key, 0) != nullptr, "without a clock its dates are not judged: " + error);
+}
+
+// Certificate and key stay in a private directory of their own, are presented from the next
+// connection on, and a stored certificate that cannot be read is reported, not dropped quietly.
+void clientCertificateStore(const std::filesystem::path& data) {
+  std::time_t clock = 0;
+  const std::filesystem::path directory = data / "beside" / ClientCertificate::kDirectory;
+  ClientCertificate store(directory.string(), [&clock] { return clock; });
+  check(store.state() == ClientCertificate::State::None && !store.slot()->get(), "nothing at first");
+  const Pair ca = issued("", nullptr), kitchen = clientOf(ca, "kitchen");
+  std::string key = kitchen.key, field, error;
+  check(store.upload(kitchen.certificate, key, field, error) && key.empty(),
+        "an upload is taken and its key text wiped: " + error);
+  check(store.state() == ClientCertificate::State::Valid && store.slot()->get() == store.identity(),
+        "and presented");
+  std::filesystem::path record;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) record = entry.path();
+  struct stat folder {}, file {};
+  check(::stat(directory.c_str(), &folder) == 0 && (folder.st_mode & 0777) == 0700, "in a private directory");
+  check(::stat(record.c_str(), &file) == 0 && (file.st_mode & 0777) == 0600, "as a private file");
+  ClientCertificate restarted(directory.string(), nullptr);
+  check(restarted.state() == ClientCertificate::State::Valid && restarted.identity() &&
+            restarted.identity()->subject() == "CN=kitchen" && restarted.slot()->get(),
+        "a restart presents it again");
+
+  // A day's certificate: a fifth of its 25 hours is 5.
+  const std::time_t end = store.identity()->notAfter();
+  clock = end - 6 * 3600;
+  check(store.state() == ClientCertificate::State::Valid, "valid with 6 of 25 hours left");
+  clock = end - 4 * 3600;
+  check(store.state() == ClientCertificate::State::Expiring, "expiring with 4 left");
+  clock = end;
+  check(store.state() == ClientCertificate::State::Expired, "expired at its end");
+  clock = 0;
+  check(store.state() == ClientCertificate::State::Valid, "and valid while the clock is not set");
+  Options year;
+  year.until = 365 * 86400;
+  const Pair yearly = clientOf(ca, "yearly", year);
+  key = yearly.key;
+  check(store.upload(yearly.certificate, key, field, error), "a replacement: " + error);
+  check(store.slot()->get() && store.slot()->get()->subject() == "CN=yearly", "is presented instead");
+  clock = store.identity()->notAfter() - 31 * 86400;
+  check(store.state() == ClientCertificate::State::Valid, "a year's certificate is valid with 31 days left");
+  clock = store.identity()->notAfter() - 29 * 86400;
+  check(store.state() == ClientCertificate::State::Expiring, "and expiring with 29");
+  clock = 0;
+
+  std::string large = kitchen.certificate;
+  while (large.size() <= ClientCertificate::kMaxCertificateBytes) large += kitchen.certificate;
+  key = kitchen.key;
+  check(!store.upload(large, key, field, error) && field == "certificate" && error == "at most 65536 bytes" &&
+            key.empty(), "a certificate larger than a restart reads: " + error);
+  key.assign(ClientCertificate::kMaxKeyBytes + 1, 'k');
+  check(!store.upload(kitchen.certificate, key, field, error) && field == "key" && error == "at most 16384 bytes",
+        "a key larger than that: " + error);
+  check(store.identity()->subject() == "CN=yearly", "a refused upload keeps the certificate in use");
+
+  std::ofstream(record) << "not a record";
+  uint32_t mark = logMark();
+  ClientCertificate broken(directory.string(), nullptr);
+  check(broken.state() == ClientCertificate::State::Unusable && !broken.slot()->get(),
+        "a record that does not read back presents nothing");
+  check(has(logSince(mark), "mqtt: client certificate unusable"), "and is logged");
+  check(broken.remove() && broken.state() == ClientCertificate::State::None && !std::filesystem::exists(record),
+        "removing it starts over");
+  check(store.remove() && !store.slot()->get() && store.state() == ClientCertificate::State::None,
+        "a removed certificate is not presented any more");
+}
+
+void clientCertificateApi(const std::filesystem::path& data) {
+  BrokerTrust broker("");
+  std::time_t clock = 0;
+  const std::filesystem::path directory = data / "api" / ClientCertificate::kDirectory;
+  ClientCertificate client(directory.string(), [&clock] { return clock; });
+  BrokerTrustApi api(broker, client);
+  const std::string path = "/api/v1/mqtt/tls/client";
+  const auto request = [](const std::string& certificate, const std::string& key) {
+    std::string out;
+    api::JsonWriter w(out);
+    w.beginObject().member("certificate", certificate);
+    if (!key.empty()) w.member("key", key);
+    w.endObject();
+    return out;
+  };
+  std::string body;
+  check(api.handle("GET", path, "", body) == 405 && has(body, "allowed: PUT, DELETE"), "the status is elsewhere: " + body);
+  check(api.handle("PUT", path, "{", body) == 400 && has(body, "invalidJson"), "broken JSON: " + body);
+  check(api.handle("PUT", path, "{}", body) == 422 && has(body, "expected a PEM string") &&
+            has(body, "\"field\":\"certificate\""), "no certificate: " + body);
+  const Pair ca = issued("", nullptr), kitchen = clientOf(ca, "kitchen");
+  check(api.handle("PUT", path, request(kitchen.certificate, ""), body) == 422 &&
+            has(body, "expected a PEM string") && has(body, "\"field\":\"key\""), "no key: " + body);
+  check(api.handle("PUT", path, request(kitchen.certificate, clientOf(ca, "other").key), body) == 422 &&
+            has(body, "key does not match") && has(body, "\"field\":\"key\""), "another key: " + body);
+  check(api.handle("PUT", path, request(kitchen.certificate, kitchen.key), body) == 200 &&
+            has(body, "\"client\":{\"state\":\"valid\",\"subject\":\"CN=kitchen\",\"issuer\":\"CN=Test CA\","
+                      "\"notAfter\":\"" + client.identity()->notAfterText() + "\"}"),
+        "an upload answers with the certificate's names and end: " + body);
+  const std::string keyLine = kitchen.key.substr(kitchen.key.find('\n') + 1, 40);
+  check(!has(body, "PRIVATE KEY") && !has(body, keyLine), "never with the key");
+  check(api.handle("GET", "/api/v1/mqtt/tls", "", body) == 200 && has(body, "CN=kitchen") && !has(body, keyLine),
+        "nor does the status: " + body);
+  clock = client.identity()->notAfter() - 3600;
+  check(api.handle("GET", "/api/v1/mqtt/tls", "", body) == 200 && has(body, "\"state\":\"expiring\""),
+        "an ending certificate is expiring: " + body);
+  clock = client.identity()->notAfter() + 1;
+  check(api.handle("GET", "/api/v1/mqtt/tls", "", body) == 200 && has(body, "\"state\":\"expired\""),
+        "then expired: " + body);
+  clock = 0;
+  for (const auto& entry : std::filesystem::directory_iterator(directory)) std::ofstream(entry.path()) << "{}";
+  ClientCertificate broken(directory.string(), nullptr);
+  BrokerTrustApi brokenApi(broker, broken);
+  check(brokenApi.handle("GET", "/api/v1/mqtt/tls", "", body) == 200 &&
+            has(body, "\"client\":{\"state\":\"unusable\"}"), "an unreadable one is unusable: " + body);
+  check(api.handle("DELETE", path, "", body) == 200 && has(body, "\"client\":null"), "deleted: " + body);
+  check(api.handle("DELETE", path, "", body) == 200 && has(body, "\"client\":null"), "deleting none is fine");
+}
+
+// Whether a broker that wants a client certificate takes one attempt: a fresh transport with
+// identity presents it to a broker trusted as trust says.
+struct Attempt {
+  bool connected = false;
+  net::LinkError error = net::LinkError::None;
+  std::vector<std::string> shown;
+  std::string log;
+};
+
+Attempt tryMutual(const Pair& broker, const Pair& clientCa, int version, std::shared_ptr<PeerTrust> trust,
+                  std::shared_ptr<const ClientIdentity> identity) {
+  Attempt result;
+  auto slot = std::make_shared<ClientIdentitySlot>();
+  slot->set(std::move(identity));
+  uint32_t mark = logMark();
+  {
+    RawBroker server(1, mutualBroker(broker, clientCa, version, result.shown));
+    LinuxMqttTls transport(std::move(trust), slot);
+    transport.setPeerName("localhost");
+    result.connected = attempt(transport, server.port);
+    result.error = transport.error();
+  }
+  result.log = logSince(mark);
+  return result;
+}
+
+// A broker that wants a client certificate gets the uploaded one, but only once it is trusted,
+// and the link learns why it refused one, whether the TLS 1.3 refusal comes after the handshake
+// or the TLS 1.2 one during it.
+void clientCertificates() {
+  using net::LinkError;
+  const Pair brokerCa = issued("", nullptr), brokerLeaf = issued("DNS:localhost", &brokerCa);
+  const Pair clientCa = issued("", nullptr), kitchen = clientOf(clientCa, "kitchen");
+  Options otherCa;
+  otherCa.commonName = "Other CA";
+  const Pair intruder = clientOf(issued("", nullptr, otherCa), "intruder");
+  Options old;
+  old.from = -3 * 86400;
+  old.until = -86400;
+  const Pair expired = clientOf(clientCa, "expired", old);
+  const auto identity = [](const Pair& pair) {
+    std::string field, error;
+    return ClientIdentity::fromPem(pair.certificate, pair.key, 0, field, error);
+  };
+  const auto trusted = [&] { return std::make_shared<PeerTrust>(TrustAnchors::fromPem(brokerCa.certificate), false); };
+  for (const int version : {TLS1_2_VERSION, TLS1_3_VERSION}) {
+    const std::string tls = version == TLS1_3_VERSION ? " (TLS 1.3)" : " (TLS 1.2)";
+    Attempt none = tryMutual(brokerLeaf, clientCa, version, trusted(), nullptr);
+    check(!none.connected && none.error == LinkError::CertificateRequired &&
+              has(none.log, "mqtt: broker requires a client certificate"),
+          "without a certificate the broker's refusal is named" + tls + ": " + none.log);
+    Attempt good = tryMutual(brokerLeaf, clientCa, version, trusted(), identity(kitchen));
+    check(good.connected && good.error == LinkError::None && good.shown == std::vector<std::string>{"kitchen"},
+          "the uploaded certificate logs in" + tls);
+    Attempt foreign = tryMutual(brokerLeaf, clientCa, version, trusted(), identity(intruder));
+    check(!foreign.connected && foreign.error == LinkError::CertificateRejected &&
+              has(foreign.log, "mqtt: broker rejected the client certificate: unknown CA"),
+          "a certificate the broker does not know is rejected" + tls + ": " + foreign.log);
+    Attempt late = tryMutual(brokerLeaf, clientCa, version, trusted(), identity(expired));
+    check(!late.connected && late.error == LinkError::CertificateRejected &&
+              has(late.log, "mqtt: broker rejected the client certificate: certificate expired"),
+          "an expired one says so" + tls + ": " + late.log);
+    auto stranger = std::make_shared<PeerTrust>(TrustAnchors::fromPem(issued("", nullptr).certificate), false);
+    Attempt untrusted = tryMutual(brokerLeaf, clientCa, version, stranger, identity(kitchen));
+    check(!untrusted.connected && untrusted.error == LinkError::BrokerNotTrusted &&
+              untrusted.shown == std::vector<std::string>{""},
+          "an untrusted broker is refused and sees no certificate" + tls);
+  }
+  auto pinning = std::make_shared<PeerTrust>(nullptr, true);
+  Attempt pending = tryMutual(brokerLeaf, clientCa, TLS1_2_VERSION, pinning, identity(kitchen));
+  check(pending.error == LinkError::BrokerNotTrusted && pinning->pending() == fingerprintOf(brokerLeaf),
+        "a TLS 1.2 broker that ends the handshake for want of a certificate can still be trusted by fingerprint");
+
+  std::vector<std::string> shown;
+  auto slot = std::make_shared<ClientIdentitySlot>();
+  slot->set(identity(kitchen));
+  {
+    RawBroker server(2, mutualBroker(brokerLeaf, clientCa, TLS1_3_VERSION, shown));
+    LinuxMqttTls transport(trusted(), slot);
+    transport.setPeerName("localhost");
+    check(attempt(transport, server.port), "a connection with the first certificate");
+    slot->set(identity(clientOf(clientCa, "renewed")));
+    check(attempt(transport, server.port), "the next connection presents its replacement, without a restart");
+  }
+  check(shown == std::vector<std::string>{"kitchen", "renewed"}, "as the broker saw");
+}
+
 void settings() {
   DeviceConfig config;
   check(!config.mqttTls && config.mqttTlsPin.empty(), "defaults");
@@ -478,6 +818,8 @@ void settings() {
 }
 
 int main() {
+  // As awtrix-linux does: a broker that resets the connection must not end the process.
+  std::signal(SIGPIPE, SIG_IGN);
   char directory[] = "/tmp/awtrix-tls-XXXXXX";
   if (!::mkdtemp(directory)) return 1;
   const std::filesystem::path data(directory);
@@ -489,6 +831,10 @@ int main() {
   unusableCa(data);
   publicRootsLoadOnFirstUse(data);
   brokerAlerts();
+  clientIdentityChecks();
+  clientCertificateStore(data);
+  clientCertificateApi(data);
+  clientCertificates();
   settings();
   std::error_code ignored;
   std::filesystem::remove_all(data, ignored);

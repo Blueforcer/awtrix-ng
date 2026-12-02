@@ -130,8 +130,10 @@ class SecuredRuntime:
 
 
 class TlsMqttClient(MqttClient):
-    def __init__(self, port, ca, username, password):
+    def __init__(self, port, ca, username, password, identity=None):
         context = ssl.create_default_context(cafile=str(ca))
+        if identity is not None:
+            context.load_cert_chain(str(identity.cert), str(identity.key))
         self.sock = context.wrap_socket(socket.create_connection(("localhost", port), timeout=3), server_hostname="localhost")
         flags = 2 | (0xC0 if username is not None else 0)
         packet = self.string("MQTT") + bytes([4, flags]) + struct.pack("!H", 30) + self.string("security-" + secrets.token_hex(4))
@@ -492,8 +494,11 @@ class SecurityContracts(unittest.TestCase):
         eventually(self.mqtt_state, lambda value: value["state"] != "connected", timeout=4)
 
 
-def start_broker(test, root, cert, key):
-    """A TLS mosquitto on 127.0.0.1 with the users device, operator and outsider; (port, password)."""
+def start_broker(test, root, cert, key, client_ca=None, identity_as_username=False):
+    """A TLS mosquitto on 127.0.0.1 with the users device, operator and outsider; (port, password).
+
+    With client_ca it wants a client certificate from that authority as well, and with
+    identity_as_username the certificate's common name is the user, without a password."""
     port = free_port()
     password = secrets.token_hex(24)
     password_file = root / "broker.passwords"
@@ -506,8 +511,10 @@ def start_broker(test, root, cert, key):
     acl.write_text("user device\ntopic readwrite contract/#\nuser operator\ntopic readwrite contract/#\n"
                    "user outsider\ntopic readwrite outsider/#\n")
     config = root / "broker.conf"
-    config.write_text(f"listener {port} 127.0.0.1\nallow_anonymous false\npassword_file {password_file}\n"
-                      f"acl_file {acl}\ncertfile {cert}\nkeyfile {key}\n"
+    login = f"password_file {password_file}\n" if not identity_as_username else "use_identity_as_username true\n"
+    clients = f"cafile {client_ca}\nrequire_certificate true\n" if client_ca else ""
+    config.write_text(f"listener {port} 127.0.0.1\nallow_anonymous false\n{login}"
+                      f"acl_file {acl}\ncertfile {cert}\nkeyfile {key}\n{clients}"
                       "persistence false\ntls_version tlsv1.2\n")
     log = open(root / "broker.log", "wb")
     test.addCleanup(log.close)
@@ -534,6 +541,43 @@ def start_broker(test, root, cert, key):
 
 def certificate_fingerprint(pem):
     return hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+
+
+def openssl(*arguments):
+    result = subprocess.run(["openssl", *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if result.returncode:
+        raise AssertionError(f"openssl {arguments[0]}: {result.stderr.decode(errors='replace')}")
+
+
+class Identity:
+    """A certificate and its private key, as PEM files."""
+
+    def __init__(self, root, name):
+        self.cert = Path(root) / f"{name}.crt"
+        self.key = Path(root) / f"{name}.key"
+
+
+def certificate_authority(root, name):
+    authority = Identity(root, name.replace(" ", "-").lower())
+    openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+            "-subj", f"/CN={name}", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", str(authority.key),
+            "-out", str(authority.cert))
+    return authority
+
+
+def client_certificate(root, authority, name, filename=None):
+    """A certificate for client authentication with the common name name, issued by authority."""
+    identity = Identity(root, filename or name)
+    request = Path(root) / f"{filename or name}.csr"
+    extensions = Path(root) / f"{filename or name}.ext"
+    extensions.write_text("basicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n")
+    openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-subj", f"/CN={name}",
+            "-keyout", str(identity.key), "-out", str(request))
+    openssl("x509", "-req", "-in", str(request), "-CA", str(authority.cert), "-CAkey", str(authority.key),
+            "-set_serial", str(secrets.randbits(62)), "-days", "2", "-extfile", str(extensions),
+            "-out", str(identity.cert))
+    return identity
 
 
 def listening_addresses(port):
@@ -903,7 +947,8 @@ class LanMqttTlsContracts(unittest.TestCase):
         pending = eventually(lambda: self.json("GET", "/api/v1/mqtt/tls")["pending"],
                              lambda value: value is not None)
         self.assertEqual(self.fingerprint, pending)
-        self.assertEqual(0, self.json("GET", "/api/v1/device")["mqtt"]["connects"])
+        state = eventually(lambda: self.json("GET", "/api/v1/device")["mqtt"], lambda value: value["error"])
+        self.assertEqual((0, "brokerNotTrusted"), (state["connects"], state["error"]))
         self.assertIn("broker certificate not trusted, SHA-256 " + self.fingerprint, self.app.logs())
         self.json("PUT", "/api/v1/system", {"mqttTlsPin": pending})
         self.assertEqual("online", operator.wait_topic("contract/availability"))
@@ -936,8 +981,124 @@ class LanMqttTlsContracts(unittest.TestCase):
         self.app.start()
         state = eventually(lambda: self.json("GET", "/api/v1/device")["mqtt"], lambda value: value["attempts"] >= 1)
         self.assertEqual(0, state["connects"])
+        self.assertEqual("brokerNotTrusted", state["error"])
         self.assertIsNone(self.json("GET", "/api/v1/mqtt/tls")["pending"])
         self.assertEqual("public", self.json("DELETE", "/api/v1/mqtt/tls/ca")["ca"])
+
+
+class LanMqttClientCertificateContracts(unittest.TestCase):
+    """--lan: MQTT over TLS to a broker that wants a client certificate."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fixtures = tempfile.TemporaryDirectory(prefix="awtrix-lan-mtls-ca-")
+        cls.addClassCleanup(cls.fixtures.cleanup)
+        root = Path(cls.fixtures.name)
+        cls.broker = Identity(root, "broker")
+        openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
+                "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+                "-keyout", str(cls.broker.key), "-out", str(cls.broker.cert))
+        cls.authority = certificate_authority(root, "Client CA")
+        cls.device = client_certificate(root, cls.authority, "device")
+        cls.observer = client_certificate(root, cls.authority, "operator")
+        cls.intruder = client_certificate(root, certificate_authority(root, "Other CA"), "device", "intruder")
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="awtrix-lan-mtls-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.app = LanRuntime(self.root)
+        self.addCleanup(self.app.stop)
+
+    def json(self, method, path, body=None):
+        status, payload, _ = self.app.request(method, path, body)
+        self.assertEqual(200, status, payload)
+        return json.loads(payload)
+
+    def mqtt_broker(self, identity_as_username=False):
+        """A broker AWTRIX already trusts, through its uploaded CA."""
+        port, self.password = start_broker(self, self.root, self.broker.cert, self.broker.key,
+                                           client_ca=self.authority.cert, identity_as_username=identity_as_username)
+        values = {"mqttEnabled": True, "mqttTls": True, "mqttHost": "localhost", "mqttPort": port,
+                  "mqttPrefix": "contract"}
+        if not identity_as_username:
+            values.update(mqttUser="device", mqttPass=self.password)
+        self.app.data.mkdir(mode=0o700, exist_ok=True)
+        (self.app.data / "device.json").write_text(json.dumps(values))
+        (self.app.data / "tls").mkdir(mode=0o700)
+        shutil.copyfile(self.broker.cert, self.app.data / "tls" / "mqtt-ca.pem")
+        self.identity_as_username = identity_as_username
+        return port
+
+    def operator(self, port):
+        password = None if self.identity_as_username else self.password
+        operator = TlsMqttClient(port, self.broker.cert, None if password is None else "operator", password,
+                                 identity=self.observer)
+        self.addCleanup(operator.close)
+        self.assertEqual((0x20, b"\x00\x00"), operator.connack)
+        operator.subscribe("contract/#")
+        return operator
+
+    def upload(self, identity):
+        return self.json("PUT", "/api/v1/mqtt/tls/client",
+                         {"certificate": identity.cert.read_text(), "key": identity.key.read_text()})
+
+    def mqtt(self):
+        return self.json("GET", "/api/v1/device")["mqtt"]
+
+    def test_the_uploaded_certificate_logs_in_where_it_is_required(self):
+        port = self.mqtt_broker()
+        operator = self.operator(port)
+        self.app.start()
+        self.assertEqual("certificateRequired", eventually(self.mqtt, lambda value: value["error"])["error"])
+        self.assertIn("mqtt: broker requires a client certificate", self.app.logs())
+        client = self.upload(self.device)["client"]
+        self.assertEqual(("valid", "CN=device", "CN=Client CA"), (client["state"], client["subject"], client["issuer"]))
+        self.assertRegex(client["notAfter"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual("online", operator.wait_topic("contract/availability", timeout=20))
+        self.assertEqual("connected", self.mqtt()["state"])
+        key_line = self.device.key.read_text().splitlines()[1]
+        for path in ("/api/v1/mqtt/tls", "/api/v1/device", "/api/v1/system?secrets=1", "/api/v1/files?dir=/tls"):
+            self.assertNotIn(key_line, self.app.request("GET", path)[1].decode(errors="replace"), path)
+        self.assertNotIn(key_line, self.app.logs())
+        for path in self.app.data.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(key_line, path.read_text(errors="replace"), path)
+        private = self.root / "mqtt-private"
+        self.assertEqual(0o700, private.stat().st_mode & 0o777)
+        self.assertTrue(any(key_line in path.read_text() for path in private.iterdir()))
+
+    def test_a_certificate_alone_logs_in_and_stays_after_a_restart(self):
+        port = self.mqtt_broker(identity_as_username=True)
+        operator = self.operator(port)
+        self.app.start()
+        self.upload(self.device)
+        self.assertEqual("online", operator.wait_topic("contract/availability", timeout=20))
+        self.app.stop()
+        self.app.start()
+        state = eventually(self.mqtt, lambda value: value["state"] == "connected", timeout=10)
+        self.assertEqual(1, state["connects"])
+        self.assertEqual("CN=device", self.json("GET", "/api/v1/mqtt/tls")["client"]["subject"])
+
+    def test_a_certificate_the_broker_does_not_know_is_rejected(self):
+        self.mqtt_broker()
+        self.app.start()
+        eventually(self.mqtt, lambda value: value["error"] == "certificateRequired")
+        self.upload(self.intruder)
+        eventually(self.mqtt, lambda value: value["error"] == "certificateRejected", timeout=20)
+        self.assertIn("mqtt: broker rejected the client certificate: unknown CA", self.app.logs())
+        self.assertIsNone(self.json("DELETE", "/api/v1/mqtt/tls/client")["client"])
+        eventually(self.mqtt, lambda value: value["error"] == "certificateRequired", timeout=30)
+
+    def test_a_factory_reset_erases_the_certificate(self):
+        self.mqtt_broker()
+        self.app.start()
+        self.upload(self.device)
+        self.assertTrue(any((self.root / "mqtt-private").iterdir()))
+        self.json("POST", "/api/v1/device/factory-reset", {})
+        self.app.process.wait(timeout=5)
+        self.app.stop()
+        self.assertFalse((self.root / "mqtt-private").exists())
 
 
 if __name__ == "__main__":

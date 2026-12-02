@@ -205,7 +205,12 @@ async function doReboot(btn){
   setTimeout(()=>location.reload(),9000);
 }
 const MQERR={noWifi:'mqeNoWifi',hostNotFound:'mqeHost',refused:'mqeRefused',
-  badCredentials:'mqeAuth',rejected:'mqeRejected',timeout:'mqeTimeout',lost:'mqeLost'};
+  badCredentials:'mqeAuth',rejected:'mqeRejected',timeout:'mqeTimeout',lost:'mqeLost',
+  //linux:begin
+  brokerNotTrusted:'mqeTrust',certificateRequired:'mqeCertNeeded',certificateRejected:'mqeCertRejected',
+  tlsFailed:'mqeTls',
+  //linux:end
+};
 const MQSTATE={disabled:'mqoff',offline:'mqdown',connecting:'mqbusy',connected:'mqup'};
 function paintMirror(node,m){
   if(!m){node.replaceChildren();node.className='badge';return;}

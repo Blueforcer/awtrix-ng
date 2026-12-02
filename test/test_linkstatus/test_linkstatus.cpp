@@ -29,6 +29,10 @@ static void test_every_error_has_a_stable_name() {
   TEST_ASSERT_EQUAL_STRING("rejected", linkErrorName(LinkError::Rejected));
   TEST_ASSERT_EQUAL_STRING("timeout", linkErrorName(LinkError::Timeout));
   TEST_ASSERT_EQUAL_STRING("lost", linkErrorName(LinkError::Lost));
+  TEST_ASSERT_EQUAL_STRING("brokerNotTrusted", linkErrorName(LinkError::BrokerNotTrusted));
+  TEST_ASSERT_EQUAL_STRING("certificateRequired", linkErrorName(LinkError::CertificateRequired));
+  TEST_ASSERT_EQUAL_STRING("certificateRejected", linkErrorName(LinkError::CertificateRejected));
+  TEST_ASSERT_EQUAL_STRING("tlsFailed", linkErrorName(LinkError::TlsFailed));
 }
 
 static void test_no_error_renders_empty() {
