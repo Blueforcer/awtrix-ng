@@ -202,6 +202,8 @@ Some words used below:
 - **Certificate:** the broker's ID card. It proves that the broker is really your broker.
 - **Certificate authority (CA):** someone who issues certificates, for example Let's Encrypt.
 - **Fingerprint:** a 64-character code that identifies one certificate exactly, like a checksum.
+- **Client certificate:** AWTRIX's own ID card, for brokers that want to know which device
+  connects. It comes with a **private key**, the secret that proves the card is AWTRIX's.
 
 ### Switch it on
 
@@ -211,8 +213,8 @@ Some words used below:
    port.
 4. Save and restart AWTRIX.
 
-AWTRIX sends nothing to the broker, not even the login, until it knows the broker is the right one.
-It accepts the broker when:
+AWTRIX sends nothing to the broker, not even the login or its client certificate, until it knows
+the broker is the right one. It accepts the broker when:
 
 - the broker's certificate comes from a public certificate authority and carries the name in
   **Broker host** (typical for cloud brokers), or
@@ -258,6 +260,35 @@ authority is uploaded. Press **Delete** to go back.
 If the uploaded file cannot be read after a restart, AWTRIX connects to no broker at all.
 **Broker CA** then shows **Unusable**. Upload the file again, or delete it.
 
+### Log in with a client certificate
+
+Some brokers want a client certificate from AWTRIX, for example Mosquitto with
+`require_certificate true` or AWS IoT Core. **Connection** then shows **Needs a client
+certificate**.
+
+1. Get a certificate for AWTRIX and its private key from the certificate authority your broker
+   trusts. Both are PEM files, often named like `client.crt` and `client.key`. The key must not
+   have a password.
+2. In the **MQTT** section, go to **Client certificate** and press **Upload**.
+3. Pick both files at once, or one file that holds both.
+
+**Client certificate** shows the certificate's name and the day it ends. AWTRIX presents it the
+next time it connects to the broker. While it cannot connect, it tries again within a minute. No
+restart needed. A renewed certificate is uploaded the same way.
+
+- **Username** and **Password** stay optional. AWTRIX sends them as well when they are set. Leave
+  them empty for brokers that take the user from the certificate, such as Mosquitto with
+  `use_identity_as_username true`.
+- AWTRIX shows its certificate only to a broker it trusts, as described in
+  [Switch it on](#switch-it-on).
+- No page, API call or backup returns the private key. A factory reset deletes it. After you
+  restore a backup on another clock, upload the certificate there again.
+- The name and day turn yellow when the certificate is about to end: in its last 30 days, or in
+  the last fifth of its lifetime if that is shorter. They turn red once it has ended.
+- Upload the key only from your own network. It travels to AWTRIX the way your MQTT password does.
+
+Press **Delete** to connect without a client certificate again.
+
 ### Use it over the API
 
 Everything above also works with `curl`. Switch TLS on (then restart):
@@ -284,15 +315,30 @@ jq -n --rawfile certificate ca.crt '{$certificate}' |
   curl -X PUT http://<awtrix-ip>/api/v1/mqtt/tls/ca -H "Content-Type: application/json" -d @-
 ```
 
+Upload a client certificate and its key. A script that renews the certificate can run the same
+command:
+
+```bash
+jq -n --rawfile certificate client.crt --rawfile key client.key '{$certificate,$key}' |
+  curl -X PUT http://<awtrix-ip>/api/v1/mqtt/tls/client -H "Content-Type: application/json" -d @-
+```
+
 ### When the broker ends the connection
 
-- **The log says `mqtt: broker requires a client certificate`.** The broker wants a certificate
-  from AWTRIX as well. AWTRIX logs in with username and password only. Switch this off on the
-  broker: in the Home Assistant Mosquitto app, turn off **Require Client Certificate**. In
-  Mosquitto itself, set `require_certificate false`.
-- **The log says `mqtt: broker closed TLS: ...`.** The broker ended the encrypted connection. The
-  rest of the line says why, for example `handshake failure` when AWTRIX and the broker have no
-  encryption in common.
+**Connection** in the **MQTT** section says why, and so does `error` in
+[`GET /api/v1/device`](../reference/device.md#what-each-error-means).
+
+- **Broker not trusted.** AWTRIX refused the broker's certificate. Trust it or upload your broker
+  CA, as described above.
+- **Needs a client certificate.** The log says `mqtt: broker requires a client certificate`. The
+  broker wants a certificate from AWTRIX as well. See
+  [Log in with a client certificate](#log-in-with-a-client-certificate).
+- **Client certificate rejected.** The broker did not accept the certificate. The log line says
+  why, for example `mqtt: broker rejected the client certificate: unknown CA` when the broker does
+  not trust the authority that issued it. Upload a certificate the broker accepts.
+- **TLS failed.** The log says `mqtt: broker closed TLS: ...` with the reason, for example
+  `handshake failure` when AWTRIX and the broker have no encryption in common. Without such a
+  line, the port does not speak TLS. Use the broker's TLS port, usually `8883`.
 <!-- /only -->
 
 ## Good to know {#when-it-goes-wrong}

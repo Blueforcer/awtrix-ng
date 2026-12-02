@@ -272,7 +272,7 @@ The TC002 code of the runtime is in `src/platform/tc002/runtime/` unless noted:
 | `src/platform/tc002/voice/` | Home Assistant Voice ([Home Assistant Voice](ha-voice.md)), the scripts' `import voice` and the assistant router that hands every trigger to Voice or an app ([Voice module](voice-module.md)). `VoiceStack` puts them together for `LinuxRuntime` |
 | `src/platform/tc002/wake/` | the wake word that starts the voice assistant, and the speech end detection ([Wake word](wake-word.md)) |
 | `Tc002BootIntro`, `BootIntroWide`, `BootInfoWide`, `TerminalFont` | the power-on intro timed by the boot sound, then the info screen with the version and the address, both in the 3x5 terminal font |
-| `tls/` (`src/platform/linux/tls/`) | the one TLS layer: the policy the `--hardened` listener and the MQTT client use, the public CA store every HTTPS client verifies against ([CA certificates](ca-certificates.md)), broker trust with pinned fingerprints and `/api/v1/mqtt/tls`, and the `--hardened` server identity |
+| `tls/` (`src/platform/linux/tls/`) | the one TLS layer: the policy the `--hardened` listener and the MQTT client use, the public CA store every HTTPS client verifies against ([CA certificates](ca-certificates.md)), broker trust with pinned fingerprints and `/api/v1/mqtt/tls`, the MQTT client certificate (`ClientIdentity`, presented from the client-certificate callback only to a trusted broker, and `ClientCertificate`, its store), and the `--hardened` server identity |
 | `LinuxLanLogin`, `LinuxScriptHttp`, `LinuxMqttTls` (`src/platform/linux/`) | the web login as on the ESP32, the scripts' HTTP worker, the MQTT TLS transport |
 | `net::RequestRunner` (`src/platform/linux/net/HttpClient.h`) | what `LinuxScriptHttp` and the voice module's `net::TransferQueue` share: filling keys, the rule that a filled request follows no redirect, and the deadline that ends a request at its budget ([Parts](voice-module.md#parts)) |
 | `net/UrlPolicy.h` (`src/platform/linux/net/`) | where a key or a sign-in may go: `splitHosts`, `validHost`, `hostOf` and `urlRefusal`, for `@secret` and `@oauth` |
@@ -296,6 +296,7 @@ The shared paths are in
 | `/data/awtrix-ng/app/` | the runtime's data: settings, icons, MP3s, scripts, `activation-consent` (`yes` or `no` from the web UI), `activation` (the activation id the Hub took) |
 | `/data/awtrix-ng/network/` | the Wi-Fi credential record |
 | `/data/awtrix-ng/script-private/`, `/data/awtrix-ng/script-secrets/` (0700) | the scripts' sign-ins and API keys, outside `app/` so no backup holds them |
+| `/data/awtrix-ng/mqtt-private/` (0700) | the MQTT client certificate and its private key, outside `app/` for the same reason. A factory reset deletes it |
 | `/data/awtrix-ng/state/` (0700) | `boot-attempts`, `update-state.json`, `update-result` (what the flash helper recorded for a web update), `uid`, `rebooted` (the daemon rebooted the clock), `loader.log`, `res-image.json` (what `flash-loader` wrote), `keep-adb-tcp` (developer flag, see [Debugging](#debugging-on-the-clock)), `autostart` (own program, see [Own program at start](#own-program-at-start)) |
 | `/res/lib/libawtrix-loader.so`, `/res/etc/EasyUI.cfg` | the loader and the configuration that names it |
 | `/res/awtrix-ng/loop.ko` | the loop driver the loader mounts the release with |
