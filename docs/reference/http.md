@@ -3317,7 +3317,7 @@ curl -X DELETE http://<awtrix-ip>/api/v1/gamepad/remote/7
 Reads how AWTRIX trusts the MQTT broker when it connects over TLS. See [MQTT → Connect over
 TLS](../guides/mqtt.md#connect-over-tls-tc002).
 
-This route and the two below exist only while [capabilities](#get-apiv1capabilities) say
+This route and the four below exist only while [capabilities](#get-apiv1capabilities) say
 `"mqttTls": true`. Otherwise they answer `404`.
 
 **Request:** no body.
@@ -3328,10 +3328,15 @@ This route and the two below exist only while [capabilities](#get-apiv1capabilit
 |---|---|---|
 | `ca` | string | `public`: public certificate authorities and the trusted fingerprint count. `uploaded`: only your uploaded broker CA. `unusable`: the uploaded broker CA cannot be read, and no broker is accepted until you upload or delete it |
 | `pending` | string | the SHA-256 of a broker certificate AWTRIX refused and you can trust with [`mqttTlsPin`](system.md#mqtt-and-home-assistant). `null` when there is none |
+| `client` | object | the [client certificate](../guides/mqtt.md#log-in-with-a-client-certificate) AWTRIX logs in with, never its private key. `null` when there is none |
+| `client.state` | string | `valid`. `expiring`: it ends in less than 30 days, or in less than a fifth of its lifetime if that is shorter. `expired`. `unusable`: the stored certificate cannot be read, and AWTRIX presents none until you upload or delete it. AWTRIX judges the dates once its clock is set, and reports `valid` before that |
+| `client.subject` | string | whom the certificate names, for example `CN=awtrix-kitchen,O=Home`. Absent when `unusable` |
+| `client.issuer` | string | the certificate authority that issued it, written the same way. Absent when `unusable` |
+| `client.notAfter` | string | when it ends, in UTC, for example `2027-03-01T10:00:00Z`. Absent when `unusable` |
 
 ```bash
 curl http://<awtrix-ip>/api/v1/mqtt/tls
-# {"ca":"public","pending":"ce781fea…c798"}
+# {"ca":"public","pending":"ce781fea…c798","client":null}
 ```
 
 ### PUT /api/v1/mqtt/tls/ca
@@ -3371,6 +3376,60 @@ trusted fingerprint count again.
 
 ```bash
 curl -X DELETE http://<awtrix-ip>/api/v1/mqtt/tls/ca
+```
+
+### PUT /api/v1/mqtt/tls/client
+
+Uploads the client certificate AWTRIX presents to a broker that asks for one, and its private key.
+It replaces the one before. AWTRIX presents it from its next connection to the broker on, and only
+to a broker it trusts. `mqttUser` and `mqttPass` are still sent when they are set. See
+[MQTT → Log in with a client certificate](../guides/mqtt.md#log-in-with-a-client-certificate).
+
+The private key is kept outside every file and backup route, and no response contains it. A
+factory reset deletes both.
+
+**Request:**
+
+| Key | Type | Meaning |
+|---|---|---|
+| `certificate` | string | the client certificate in PEM, with the certificates of its chain if the broker needs them, at most 65536 bytes. The certificate the key belongs to may come first or last |
+| `key` | string | its private key in PEM, without a password, for example RSA or EC (P-256), at most 16384 bytes |
+
+**Response:** `200` with the same body as [`GET /api/v1/mqtt/tls`](#get-apiv1mqtttls).
+
+**Errors:**
+
+| Status | Condition |
+|---|---|
+| 400 | `invalidJson`: `invalid JSON` |
+| 422 | `validationFailed`, `field` is `certificate`: `expected a PEM string`, `at most 65536 bytes`, `invalid certificate`, `certificate not valid now`, `certificate not for client authentication` (it is only for servers) or `certificate too weak` (a key or signature below 112-bit security, in the certificate or its chain) |
+| 422 | `validationFailed`, `field` is `key`: `expected a PEM string`, `at most 16384 bytes`, `expected an unencrypted key`, `invalid key` or `key does not match` |
+| 507 | `insufficientStorage`: `not saved` |
+
+`certificate not valid now` is checked only once the clock is set.
+
+```bash
+jq -n --rawfile certificate client.crt --rawfile key client.key '{$certificate,$key}' |
+  curl -X PUT http://<awtrix-ip>/api/v1/mqtt/tls/client -H "Content-Type: application/json" -d @-
+```
+
+### DELETE /api/v1/mqtt/tls/client
+
+Deletes the client certificate and its private key, also an unusable one. AWTRIX connects without
+a client certificate from its next connection on.
+
+**Request:** no body.
+
+**Response:** `200` with the same body as [`GET /api/v1/mqtt/tls`](#get-apiv1mqtttls).
+
+**Errors:**
+
+| Status | Condition |
+|---|---|
+| 507 | `insufficientStorage`: `not saved` |
+
+```bash
+curl -X DELETE http://<awtrix-ip>/api/v1/mqtt/tls/client
 ```
 
 ### GET /api/v1/voice {#apiv1voice}
@@ -4115,6 +4174,8 @@ Any other path answers **404** `notFound` with the message `unknown route`.
 | GET | `/api/v1/mqtt/tls` | [how the MQTT broker is trusted](#get-apiv1mqtttls) |
 | PUT | `/api/v1/mqtt/tls/ca` | [upload the broker's CA](#put-apiv1mqtttlsca) |
 | DELETE | `/api/v1/mqtt/tls/ca` | [delete the broker's CA](#delete-apiv1mqtttlsca) |
+| PUT | `/api/v1/mqtt/tls/client` | [upload the client certificate](#put-apiv1mqtttlsclient) |
+| DELETE | `/api/v1/mqtt/tls/client` | [delete the client certificate](#delete-apiv1mqtttlsclient) |
 | GET | `/api/v1/voice` | [voice assistant state](#apiv1voice) |
 | POST | `/api/v1/voice` | [change the voice assistant](#post-apiv1voice) |
 | POST | `/api/v1/voice/start` | [start the voice assistant](#post-apiv1voicestart) |

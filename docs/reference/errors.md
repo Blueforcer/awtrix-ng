@@ -108,7 +108,7 @@ These answers use the normal error body instead:
 <!-- /only -->
 | `nameTaken` | 409 | `PUT /api/v1/audio/melodies/{name}`, `POST /api/v1/audio/mp3`, `POST /api/v1/files` into `/MP3` or `/MELODIES`, `POST /api/v1/audio/mp3/rename`, `POST /api/v1/icons/rename` | An MP3 and a melody would share a name, or renaming an MP3 or an icon would use an existing name (`field: "to"`). The message is `name taken`. Nothing is stored. The sounds in a script's own folder do not count. |
 | `validationFailed` | 422 | write routes | The JSON is valid, but a value is not. Usually has `field`. **Nothing was applied.** |
-| `insufficientStorage` | 507 | pushed apps, notification queue, script install and script settings, <!-- only tc002 -->broker CA uploads, <!-- /only -->file and MP3 uploads, app order, <!-- only esp32-s3 tc002 -->radio stations, <!-- /only -->restore, large request bodies | A store or queue is full ([Limits](limits.md#apps-and-notifications)), or a change could not be saved. App order, <!-- only esp32-s3 tc002 -->radio stations <!-- /only -->and restore may already be applied; see the status notes below. Also returned when AWTRIX has too little free memory for a large body - a small body (a reboot, a short JSON) is never refused this way. Has `field: "name"` on a script install or when a script's settings do not fit, and `field: "source"` when there was not enough memory to receive the script at all.<!-- only tc002 --> An update package that does not fit answers `409` with this code, and the message says how many megabytes are missing.<!-- /only --> |
+| `insufficientStorage` | 507 | pushed apps, notification queue, script install and script settings, <!-- only tc002 -->broker CA and client certificate uploads, <!-- /only -->file and MP3 uploads, app order, <!-- only esp32-s3 tc002 -->radio stations, <!-- /only -->restore, large request bodies | A store or queue is full ([Limits](limits.md#apps-and-notifications)), or a change could not be saved. App order, <!-- only esp32-s3 tc002 -->radio stations <!-- /only -->and restore may already be applied; see the status notes below. Also returned when AWTRIX has too little free memory for a large body - a small body (a reboot, a short JSON) is never refused this way. Has `field: "name"` on a script install or when a script's settings do not fit, and `field: "source"` when there was not enough memory to receive the script at all.<!-- only tc002 --> An update package that does not fit answers `409` with this code, and the message says how many megabytes are missing.<!-- /only --> |
 | `internalError` | 500 | firmware updates, other commands | The request reached AWTRIX, but the action failed. A failed firmware update reads `update failed`. |
 | `storageError` | 500 | `/api/v1/icons/origins` | The icon links could not be read or saved. |
 <!-- only tc002 -->
@@ -262,6 +262,7 @@ A wrong method on a supported route below answers `405`, and the `message` is
 | `/api/v1/gamepad/remote/{session}` | `DELETE` |
 | `/api/v1/mqtt/tls` | `GET` |
 | `/api/v1/mqtt/tls/ca` | `PUT, DELETE` |
+| `/api/v1/mqtt/tls/client` | `PUT, DELETE` |
 | `/api/v1/oauth` | `GET` |
 | `/api/v1/oauth/{name}` | `GET, POST, DELETE` |
 | `/api/v1/oauth/{name}/start` · `/api/v1/oauth/{name}/code` | `POST` |

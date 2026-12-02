@@ -160,6 +160,10 @@ int LinuxRuntime::openChannels() {
   return -1;
 }
 
+std::filesystem::path LinuxRuntime::clientCertificateDirectory() {
+  return privateRoot() / tls::ClientCertificate::kDirectory;
+}
+
 int LinuxRuntime::loadConfig() {
   const LinuxAdminConfig& administration = o_.administration;
   cfg_.webPort = administration.lan ? o_.port : 8080;
@@ -182,8 +186,13 @@ int LinuxRuntime::loadConfig() {
   }
   if (administration.lan) {
     brokerTrust_ = std::make_unique<tls::BrokerTrust>(cfg_.mqttTlsPin);
-    brokerTrustApi_ = std::make_unique<tls::BrokerTrustApi>(*brokerTrust_);
-    if (cfg_.mqttTls) mqttTls_ = std::make_unique<LinuxMqttTls>(brokerTrust_->peer());
+    // A certificate's dates are checked only once the clock is set.
+    clientCertificate_ = std::make_unique<tls::ClientCertificate>(
+        clientCertificateDirectory().string(),
+        [this] { return clock_.synchronized() ? std::time(nullptr) : std::time_t{0}; });
+    brokerTrustApi_ = std::make_unique<tls::BrokerTrustApi>(*brokerTrust_, *clientCertificate_);
+    if (cfg_.mqttTls)
+      mqttTls_ = std::make_unique<LinuxMqttTls>(brokerTrust_->peer(), clientCertificate_->slot());
   }
   logbuf::setVerbose(cfg_.debugMode);
   applyConfig();

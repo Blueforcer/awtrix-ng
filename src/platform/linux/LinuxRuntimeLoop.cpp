@@ -215,6 +215,13 @@ bool LinuxRuntime::eraseAll(std::error_code& error) {
     std::fputs("Factory reset could not erase private script data\n", stderr);
     return false;
   }
+  // Also without --lan: a run with it may have left one.
+  std::error_code clientError;
+  std::filesystem::remove_all(clientCertificateDirectory(), clientError);
+  if (clientError) {
+    std::fputs("Factory reset could not erase the MQTT client certificate\n", stderr);
+    return false;
+  }
   // Only the explicitly selected application data directory is erased. Keep
   // the held lock inode so a second process cannot enter during the reset.
   const auto root = std::filesystem::u8path(host::dataDir());

@@ -2,6 +2,7 @@
 
 #include <csignal>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -62,6 +63,7 @@
 #include "platform/linux/secrets/SecretService.h"
 #include "platform/linux/tls/BrokerTrust.h"
 #include "platform/linux/tls/BrokerTrustApi.h"
+#include "platform/linux/tls/ClientCertificate.h"
 #include "platform/tc002/audio/AudioScripting.h"
 #include "platform/tc002/runtime/SupervisedRuntime.h"
 #include "platform/tc002/runtime/Tc002Activation.h"
@@ -156,6 +158,8 @@ class LinuxRuntime {
   void saveDue(int64_t now);
   bool persist();
   bool eraseAll(std::error_code& error);
+  // Beside the data directory, so no file route, listing or backup reaches it.
+  static std::filesystem::path clientCertificateDirectory();
 
   void applyConfig();
   bool voiceAllowedNow() const;
@@ -181,8 +185,10 @@ class LinuxRuntime {
   DeviceConfig cfg_;
   std::unique_ptr<LinuxMqttTls> mqttTls_;
   bool mqttAllowed_ = false;
-  // The LAN service's MQTT over TLS trusts its broker as BrokerTrust decides.
+  // The LAN service's MQTT over TLS trusts its broker as BrokerTrust decides, and logs in with the
+  // client certificate, if one was uploaded.
   std::unique_ptr<tls::BrokerTrust> brokerTrust_;
+  std::unique_ptr<tls::ClientCertificate> clientCertificate_;
   std::unique_ptr<tls::BrokerTrustApi> brokerTrustApi_;
   std::unique_ptr<LinuxBoard> selectedBoard_;
   inline static LinuxBoard* boardKeptForUpdate_ = nullptr;

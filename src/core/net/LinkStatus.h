@@ -16,7 +16,12 @@ enum class LinkError : uint8_t {
   BadCredentials,
   Rejected,
   Timeout,
-  Lost
+  Lost,
+  // Only a link over TLS reports these.
+  BrokerNotTrusted,
+  CertificateRequired,
+  CertificateRejected,
+  TlsFailed
 };
 
 // These two names go straight into the API state JSON, so they are part of the public contract.
@@ -33,14 +38,18 @@ inline const char* linkPhaseName(LinkPhase p) {
 
 inline const char* linkErrorName(LinkError e) {
   switch (e) {
-    case LinkError::None:           return "";
-    case LinkError::NoWifi:         return "noWifi";
-    case LinkError::HostNotFound:   return "hostNotFound";
-    case LinkError::Refused:        return "refused";
-    case LinkError::BadCredentials: return "badCredentials";
-    case LinkError::Rejected:       return "rejected";
-    case LinkError::Timeout:        return "timeout";
-    case LinkError::Lost:           return "lost";
+    case LinkError::None:                return "";
+    case LinkError::NoWifi:              return "noWifi";
+    case LinkError::HostNotFound:        return "hostNotFound";
+    case LinkError::Refused:             return "refused";
+    case LinkError::BadCredentials:      return "badCredentials";
+    case LinkError::Rejected:            return "rejected";
+    case LinkError::Timeout:             return "timeout";
+    case LinkError::Lost:                return "lost";
+    case LinkError::BrokerNotTrusted:    return "brokerNotTrusted";
+    case LinkError::CertificateRequired: return "certificateRequired";
+    case LinkError::CertificateRejected: return "certificateRejected";
+    case LinkError::TlsFailed:           return "tlsFailed";
   }
   return "";
 }

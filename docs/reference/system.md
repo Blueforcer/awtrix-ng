@@ -230,7 +230,7 @@ the reason for each drop.<!-- /only -->
 | `mqttUser` | string | - | `""` | Broker user name. **Not a secret** – `GET` returns it. If user and password are both empty, AWTRIX connects without login. | yes |
 | `mqttPass` | string | - | `""` | Broker password. **Secret**: left out of `GET`; an empty value on write keeps the stored one. | yes |
 <!-- only tc002 -->
-| `mqttTls` | bool | - | `false` | Connect over TLS, usually on port `8883`. AWTRIX accepts only a broker whose certificate comes from a public certificate authority and names `mqttHost`, or whose certificate you trusted with `mqttTlsPin`. An uploaded broker CA replaces both; see [MQTT → Connect over TLS](../guides/mqtt.md#connect-over-tls-tc002). | yes |
+| `mqttTls` | bool | - | `false` | Connect over TLS, usually on port `8883`. AWTRIX accepts only a broker whose certificate comes from a public certificate authority and names `mqttHost`, or whose certificate you trusted with `mqttTlsPin`. An uploaded broker CA replaces both; see [MQTT → Connect over TLS](../guides/mqtt.md#connect-over-tls-tc002). For a broker that wants a client certificate, see [Log in with a client certificate](../guides/mqtt.md#log-in-with-a-client-certificate). | yes |
 | `mqttTlsPin` | string | 64 hex digits | `""` | SHA-256 of the broker certificate you trust, in lowercase hex, as `GET /api/v1/mqtt/tls` shows it. `""` trusts none. Anything else → `422` `expected 64 lowercase hex digits`. Applies at the next connection attempt. | no |
 <!-- /only -->
 | `mqttPrefix` | string | - | `""` | Start of every topic. Empty → the device uid (MAC address in lowercase, without colons). Used for `<prefix>/cmd/#`, `<prefix>/availability` and `<prefix>/state/*`. | yes |

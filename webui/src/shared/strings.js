@@ -243,6 +243,8 @@ const STR={
   acWhat:'If you agree, this clock tells the AWTRIX Hub one time that it runs AWTRIX NG, with a code made from its chip ID. The report contains nothing about you: no name, no location, no usage data. It goes only to the Hub, not to Ulanzi. Ulanzi learns only how many clocks were counted. Your clock works exactly the same either way. Once sent, the report cannot be taken back: the Hub cannot tell which clock it came from.',
   acState:'Status',acOff:'Not counted',acOffH:'You answered No. Count this clock to support AWTRIX.',acCount:'Count my clock',acDone:'Counted, thank you',
   acYes:'Yes, count my clock',acNo:'No, thanks',acMore:'What exactly is sent?',acPrivacy:'Privacy policy',
+  mqeTrust:'Broker not trusted',mqeCertNeeded:'Needs a client certificate',
+  mqeCertRejected:'Client certificate rejected',mqeTls:'TLS failed',
   //linux:end
   mqRetry:'retry in',
   mqeNoWifi:'No Wi-Fi',mqeHost:'Host not found',mqeRefused:'Refused',

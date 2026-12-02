@@ -19,6 +19,7 @@
 #include <openssl/ssl.h>
 
 #include "platform/host/Resolver.h"
+#include "platform/linux/tls/ClientIdentity.h"
 #include "platform/linux/tls/TlsPolicy.h"
 #include "platform/linux/tls/TlsTrust.h"
 #include "system/Log.h"
@@ -35,6 +36,7 @@ struct LinuxMqttTls::Impl {
   struct Write { std::vector<uint8_t> data; size_t offset = 0; Clock::time_point queued = Clock::now(); };
   tls::ContextPtr context{nullptr, SSL_CTX_free};
   std::shared_ptr<tls::PeerTrust> trust;
+  std::shared_ptr<const tls::ClientIdentitySlot> identities;
   SSL* ssl = nullptr;
   int fd = -1;
   std::string peerName;
@@ -47,9 +49,18 @@ struct LinuxMqttTls::Impl {
   std::atomic<int> handshakeResult{-1};
   std::atomic<bool> cancelled{false};
   bool handshaking = false; // access only by the thread currently owning the client
-  // The fatal alert the broker sent before the last close, or -1; set by the thread owning the
-  // client, logged by the loop thread. reported and repeats throttle a reason that keeps coming.
-  int alert = -1, reported = -1;
+  // One attempt, from connect() to its close, written by the thread owning the client: the
+  // identity it may present, whether the broker asked for a certificate, whether one was
+  // presented, whether the broker was refused, whether the broker sent a byte, and so why the
+  // attempt failed. error stays until the next connect(), for the loop thread.
+  std::shared_ptr<const tls::ClientIdentity> identity;
+  bool requested = false, presented = false, untrusted = false, answered = false;
+  net::LinkError error = net::LinkError::None;
+  // The fatal alert the broker sent before the last close, or -1. unreported: a failure the loop
+  // thread has not logged yet; logged and repeats throttle a reason that keeps coming.
+  int alert = -1, loggedAlert = -1;
+  bool unreported = false;
+  net::LinkError logged = net::LinkError::None;
   unsigned repeats = 0;
 
   void close() {
@@ -58,15 +69,47 @@ struct LinuxMqttTls::Impl {
     output.clear(); outputBytes = 0; input.clear(); offset = readyUntil = 0;
   }
 
-  // Closes after a TLS failure and keeps the alert the broker sent, if any, from this thread's
-  // error queue, which it empties.
-  void fail() {
+  // OpenSSL asks for the client certificate once the broker sent CertificateRequest and its own
+  // chain, so the chain is checked here first: an untrusted broker sees no certificate, and a TLS
+  // 1.2 broker that ends the handshake for want of one still leaves its fingerprint pending.
+  static int onCertificateRequest(SSL* ssl, void* self) {
+    auto& state = *static_cast<Impl*>(self);
+    state.requested = true;
+    try {
+      if (state.trust->check(ssl, state.peerName) != tls::PeerTrust::Verdict::Trusted)
+        state.untrusted = true;
+      else if (state.identity)
+        state.presented = state.identity->use(*ssl);
+    } catch (...) {
+      state.untrusted = true;
+    }
+    return 1;
+  }
+
+  // Why the attempt failed, for MqttLink, or None where the MQTT state says it as well: a TCP
+  // failure, a cancel, a connection the broker already answered on, or a close without an alert
+  // after a completed handshake. handshakeFailed: the handshake itself ended in an error.
+  net::LinkError classify(bool handshakeFailed) const {
+    using net::LinkError;
+    if (cancelled.load() || answered) return LinkError::None;
+    if (untrusted) return LinkError::BrokerNotTrusted;
+    if (alert == SSL_AD_CERTIFICATE_REQUIRED) return LinkError::CertificateRequired;
+    if (!handshakeFailed && alert < 0) return LinkError::None;
+    if (!requested) return LinkError::TlsFailed;
+    return presented ? LinkError::CertificateRejected : LinkError::CertificateRequired;
+  }
+
+  // Closes after a TLS failure and keeps why: the alert the broker sent, if any, from this
+  // thread's error queue, which it empties, and what the attempt saw.
+  void fail(bool handshakeFailed = false) {
     alert = -1;
     while (const unsigned long code = ERR_get_error()) {
       const int reason = ERR_GET_REASON(code);
       if (ERR_GET_LIB(code) == ERR_LIB_SSL && reason > SSL_AD_REASON_OFFSET && reason <= SSL_AD_REASON_OFFSET + 255)
         alert = reason - SSL_AD_REASON_OFFSET;
     }
+    error = classify(handshakeFailed);
+    unreported = error != net::LinkError::None;
     close();
   }
 
@@ -82,13 +125,19 @@ struct LinuxMqttTls::Impl {
   // Loop thread only. A reason that repeats is logged again every tenth time, as MqttLink logs
   // its own failures.
   void report() {
-    if (alert < 0) return;
-    repeats = alert == reported ? repeats + 1 : 0;
-    reported = alert;
-    alert = -1;
+    if (!unreported) return;
+    unreported = false;
+    repeats = error == logged && alert == loggedAlert ? repeats + 1 : 0;
+    logged = error;
+    loggedAlert = alert;
     if (repeats % 10) return;
-    if (reported == SSL_AD_CERTIFICATE_REQUIRED) logf("mqtt: broker requires a client certificate");
-    else logf("mqtt: broker closed TLS: %s", SSL_alert_desc_string_long(reported));
+    const char* why = alert >= 0 ? SSL_alert_desc_string_long(alert) : "connection closed";
+    if (error == net::LinkError::CertificateRequired)
+      logf("mqtt: broker requires a client certificate");
+    else if (error == net::LinkError::CertificateRejected)
+      logf("mqtt: broker rejected the client certificate: %s", why);
+    else if (error == net::LinkError::TlsFailed && alert >= 0)
+      logf("mqtt: broker closed TLS: %s", why);
   }
 
   bool wait(short events, Clock::time_point deadline) {
@@ -124,13 +173,15 @@ struct LinuxMqttTls::Impl {
     const auto now = Clock::now();
     if ((!output.empty() && now - output.front().queued >= kIoDeadline) ||
         (!input.empty() && readyUntil == 0 && now - inputStarted >= kIoDeadline)) { close(); return; }
+    // SSL_get_error() needs an empty queue before each call it judges, and fail() reads it.
+    ERR_clear_error();
     size_t operations = 0;
     while (!output.empty() && operations++ < 8) {
       auto& write = output.front();
       const int n = SSL_write(ssl, write.data.data() + write.offset, static_cast<int>(write.data.size() - write.offset));
       if (n <= 0) {
-        const int error = SSL_get_error(ssl, n);
-        if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) failWrite();
+        const int result = SSL_get_error(ssl, n);
+        if (result != SSL_ERROR_WANT_READ && result != SSL_ERROR_WANT_WRITE) failWrite();
         return;
       }
       write.offset += static_cast<size_t>(n);
@@ -142,21 +193,27 @@ struct LinuxMqttTls::Impl {
     for (int i = 0; i < 4 && ssl; ++i) {
       const int n = SSL_read(ssl, bytes.data(), static_cast<int>(bytes.size()));
       if (n <= 0) {
-        const int error = SSL_get_error(ssl, n);
-        if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) fail();
+        const int result = SSL_get_error(ssl, n);
+        if (result != SSL_ERROR_WANT_READ && result != SSL_ERROR_WANT_WRITE) fail();
         return;
       }
       if (input.empty()) inputStarted = Clock::now();
       input.insert(input.end(), bytes.begin(), bytes.begin() + n);
-      reported = -1;
+      // The broker talks: what fails from here on is the MQTT session's, and logged anew.
+      answered = true;
+      logged = net::LinkError::None;
+      loggedAlert = -1;
       frame();
       if (readyUntil > offset) return;
     }
   }
 };
 
-LinuxMqttTls::LinuxMqttTls(std::shared_ptr<tls::PeerTrust> trust) : impl_(std::make_unique<Impl>()) {
+LinuxMqttTls::LinuxMqttTls(std::shared_ptr<tls::PeerTrust> trust,
+                           std::shared_ptr<const tls::ClientIdentitySlot> identities)
+    : impl_(std::make_unique<Impl>()) {
   impl_->trust = std::move(trust);
+  impl_->identities = std::move(identities);
   if (impl_->trust) impl_->context = tls::newClientContext();
 }
 
@@ -164,6 +221,7 @@ LinuxMqttTls::~LinuxMqttTls() { shutdown(); }
 
 bool LinuxMqttTls::valid() const { return impl_->context != nullptr; }
 void LinuxMqttTls::setPeerName(const std::string& host) { impl_->peerName = host; }
+net::LinkError LinuxMqttTls::error() const { return impl_->error; }
 
 net::ResolveState LinuxMqttTls::connectStep(std::function<bool()> handshake) {
   auto& state = *impl_;
@@ -198,6 +256,9 @@ int LinuxMqttTls::connect(IPAddress ip, uint16_t port) { return connect(ip.toStr
 int LinuxMqttTls::connect(const char* address, uint16_t port) {
   auto& state = *impl_;
   state.close();
+  state.identity = state.identities ? state.identities->get() : nullptr;
+  state.requested = state.presented = state.untrusted = state.answered = false;
+  state.error = net::LinkError::None;
   if (!valid() || !address || state.peerName.empty() || state.cancelled.load()) return 0;
   sockaddr_in remote{};
   remote.sin_family = AF_INET;
@@ -224,17 +285,24 @@ int LinuxMqttTls::connect(const char* address, uint16_t port) {
     state.close();
     return 0;
   }
+  SSL_set_cert_cb(state.ssl, &Impl::onCertificateRequest, &state);
+  bool handshakeFailed = false;
   while (!state.cancelled.load() && Clock::now() < deadline) {
+    ERR_clear_error();
     const int result = SSL_connect(state.ssl);
     if (result == 1) {
       if (state.trust->check(state.ssl, state.peerName) == tls::PeerTrust::Verdict::Trusted) return 1;
+      state.untrusted = true;
       break;
     }
-    const int error = SSL_get_error(state.ssl, result);
-    if ((error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) ||
-        !state.wait(error == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, deadline)) break;
+    const int reason = SSL_get_error(state.ssl, result);
+    if (reason != SSL_ERROR_WANT_READ && reason != SSL_ERROR_WANT_WRITE) {
+      handshakeFailed = true;
+      break;
+    }
+    if (!state.wait(reason == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT, deadline)) break;
   }
-  state.fail();
+  state.fail(handshakeFailed);
   return 0;
 }
 

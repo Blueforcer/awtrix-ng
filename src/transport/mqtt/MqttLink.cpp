@@ -149,7 +149,9 @@ bool MqttLink::tick(uint32_t nowMs, bool networkConnected) {
       resolver_->forget();
       haveServer_ = false;
     }
-    noteFailure(nowMs, mapState(state), state);
+    // A TLS transport names a refusal that PubSubClient only sees as a closed socket.
+    const LinkError transport = socket_.error();
+    noteFailure(nowMs, transport != LinkError::None ? transport : mapState(state), state);
     return false;
   }
 
@@ -175,7 +177,11 @@ ResolveState MqttLink::handshake(uint32_t nowMs) {
     awaitingConnack_ = true;
     connectSentMs_ = nowMs;
   }
-  const int answer = client_->pollConnect(nowMs - connectSentMs_ >= kConnackSeconds * 1000u);
+  // A broker that refuses the TLS client after the handshake, as TLS 1.3 brokers do, sends no
+  // CONNACK at all: once the transport knows why, the wait is over.
+  const bool over = socket_.error() != LinkError::None ||
+                    nowMs - connectSentMs_ >= kConnackSeconds * 1000u;
+  const int answer = client_->pollConnect(over);
   if (answer == 0) return ResolveState::Pending;
   awaitingConnack_ = false;
   return answer > 0 ? ResolveState::Ready : ResolveState::Failed;

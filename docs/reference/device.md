@@ -523,6 +523,12 @@ tab. For the dots on the display see [Connection dots](#connection-dots).
 | `rejected` | *(`mqtt` only)* The broker refused AWTRIX for another reason. | Check the broker's log. |
 | `timeout` | For `wifi`: the network did not answer in time while AWTRIX was starting. For `mqtt`: something answered at that address but did not complete the MQTT login within 10 seconds. | For Wi-Fi, usually range or a router that was still starting; AWTRIX keeps trying. For MQTT, usually the wrong port; otherwise check the broker's log for a slow login. |
 | `lost` | The connection was up and dropped. | For Wi-Fi, usually range or a router restart. For MQTT, the same or a broker restart. AWTRIX reconnects by itself. |
+<!-- only tc002 -->
+| `brokerNotTrusted` | *(`mqtt` only, over TLS)* AWTRIX refused the broker's certificate and sent it nothing. | Trust the broker's certificate or upload your broker CA. See [MQTT → Connect over TLS](../guides/mqtt.md#connect-over-tls-tc002). |
+| `certificateRequired` | *(`mqtt` only, over TLS)* The broker wants a client certificate, and AWTRIX has none. | Upload one. See [MQTT → Log in with a client certificate](../guides/mqtt.md#log-in-with-a-client-certificate). |
+| `certificateRejected` | *(`mqtt` only, over TLS)* The broker did not accept AWTRIX's client certificate. | The log line says why, for example an authority the broker does not trust, or an expired certificate. Upload one the broker accepts. |
+| `tlsFailed` | *(`mqtt` only, over TLS)* The encrypted connection failed for another reason. | Usually a port that does not speak TLS: use the broker's TLS port, usually `8883`. Otherwise the log says why. |
+<!-- /only -->
 
 ### Retries back off
 

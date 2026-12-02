@@ -2721,6 +2721,52 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/MqttTls" }
 
+  /api/v1/mqtt/tls/client:
+    x-only: [tc002]
+    description: "Only where capabilities.mqttTls is true. Elsewhere 404."
+    put:
+      tags: [system]
+      summary: Upload the client certificate and private key AWTRIX logs in to the broker with
+      description: >
+        Replaces the client certificate from the next connection to the broker on. AWTRIX presents
+        it only to a broker it trusts; mqttUser and mqttPass are still sent when set. No response
+        contains the private key. Dates are checked only once the clock is set.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [certificate, key]
+              properties:
+                certificate: { type: string, maxLength: 65536, description: "The client certificate in PEM, with its chain if the broker needs it, in any order." }
+                key: { type: string, maxLength: 16384, writeOnly: true, description: "Its private key in PEM, without a password." }
+      responses:
+        "400": { $ref: "#/components/responses/BadJson" }
+        "415": { $ref: "#/components/responses/WrongContentType" }
+        "404": { $ref: "#/components/responses/NotOnThisDevice" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: Saved. How the broker is trusted now, with the client certificate.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MqttTls" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "507": { description: "insufficientStorage: not saved" }
+    delete:
+      tags: [system]
+      summary: Connect without a client certificate
+      description: Also deletes an unusable one.
+      responses:
+        "404": { $ref: "#/components/responses/NotOnThisDevice" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: Deleted. How the broker is trusted now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MqttTls" }
+        "507": { description: "insufficientStorage: not saved" }
+
   /api/v1/voice:
     x-only: [tc002]
     description: "Only where capabilities.voice is true. Elsewhere 404."
@@ -4075,7 +4121,7 @@ components:
     MqttTls:
       x-only: [tc002]
       type: object
-      required: [ca, pending]
+      required: [ca, pending, client]
       properties:
         ca:
           type: string
@@ -4085,6 +4131,21 @@ components:
           type: [string, "null"]
           pattern: '^[0-9a-f]{64}$'
           description: SHA-256 of a refused broker certificate that can be trusted with mqttTlsPin.
+        client:
+          type: [object, "null"]
+          description: The client certificate AWTRIX logs in with, never its private key. Null when there is none.
+          required: [state]
+          properties:
+            state:
+              type: string
+              enum: [valid, expiring, expired, unusable]
+              description: >
+                expiring: less than 30 days left, or less than a fifth of its lifetime if that is
+                shorter. Unusable: the stored certificate cannot be read, none is presented until it
+                is uploaded again or deleted. Valid while the clock is not set.
+            subject: { type: string, description: "RFC 2253, for example CN=awtrix-kitchen,O=Home. Absent when unusable." }
+            issuer: { type: string, description: "RFC 2253. Absent when unusable." }
+            notAfter: { type: string, format: date-time, description: "When it ends, in UTC. Absent when unusable." }
 
     AudioPlay:
       description: |
@@ -4889,28 +4950,20 @@ components:
             error:
               type: [string, 'null']
               description: Why the connection is not up right now. Null when it is.
-              enum:
-              - noWifi
-              - hostNotFound
-              - refused
-              - badCredentials
-              - rejected
-              - timeout
-              - lost
-              - null
+              anyOf:
+              - enum: [noWifi, hostNotFound, refused, badCredentials, rejected, timeout, lost, null]
+              - x-only: [tc002]
+                description: Only over TLS.
+                enum: [brokerNotTrusted, certificateRequired, certificateRejected, tlsFailed]
             lastError:
               type: [string, 'null']
               description: >
                 The last reason this link went down, kept after it recovers. Null until something goes wrong.
-              enum:
-              - noWifi
-              - hostNotFound
-              - refused
-              - badCredentials
-              - rejected
-              - timeout
-              - lost
-              - null
+              anyOf:
+              - enum: [noWifi, hostNotFound, refused, badCredentials, rejected, timeout, lost, null]
+              - x-only: [tc002]
+                description: Only over TLS.
+                enum: [brokerNotTrusted, certificateRequired, certificateRejected, tlsFailed]
         mirror:
           type: object
           description: What display mirroring is doing.
