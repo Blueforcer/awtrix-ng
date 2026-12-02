@@ -7,6 +7,7 @@
 #include "core/apps/builtin/BatteryApp.h"
 #include "core/apps/builtin/DateApp.h"
 #include "core/apps/builtin/HumidityApp.h"
+#include "core/apps/builtin/IpAddressApp.h"
 #include "core/apps/builtin/TempApp.h"
 #include "core/apps/builtin/TimeApp.h"
 #include "core/render/BootScreen.h"
@@ -42,6 +43,54 @@ static uint32_t inkSum(const Canvas& c) {
       sum += ((p >> 16) & 0xFFu) + ((p >> 8) & 0xFFu) + (p & 0xFFu);
     }
   return sum;
+}
+
+static void test_ip_app_shows_the_current_address_and_connection_state() {
+  Settings s;
+  RuntimeState rt;
+  RenderCtx ctx = ctxFor(s, rt);
+  ctx.font = &awtrixFont();
+  ctx.shownSinceMs = 0;
+  Canvas c(128, 8);
+  IpAddressApp app;
+  TEST_ASSERT_EQUAL_STRING("IP", app.id().c_str());
+  rt.wifi.phase = net::LinkPhase::Connected;
+  rt.wifi.endpoint = "192.168.1.42";
+  app.render(c, ctx);
+  TEST_ASSERT_TRUE(test::findText(c, awtrixFont(), "192.168.1.42").found());
+  rt.wifi.endpoint = "10.0.0.7";
+  c.clear();
+  app.render(c, ctx);
+  TEST_ASSERT_TRUE(test::findText(c, awtrixFont(), "10.0.0.7").found());
+  rt.wifi.phase = net::LinkPhase::Offline;
+  c.clear();
+  app.render(c, ctx);
+  TEST_ASSERT_TRUE(test::findText(c, awtrixFont(), "NO WIFI").found());
+  rt.wifi.phase = net::LinkPhase::Connected;
+  rt.wifi.endpoint = "0.0.0.0";
+  c.clear();
+  app.render(c, ctx);
+  TEST_ASSERT_TRUE(test::findText(c, awtrixFont(), "NO WIFI").found());
+}
+
+static void test_ip_app_scrolls_the_entire_address() {
+  Settings s;
+  RuntimeState rt;
+  rt.wifi.phase = net::LinkPhase::Connected;
+  rt.wifi.endpoint = "192.168.255.254";
+  RenderCtx ctx = ctxFor(s, rt);
+  ctx.font = &awtrixFont();
+  ctx.shownSinceMs = 100;
+  ctx.nowMs = 100;
+  Canvas c(32, 8);
+  IpAddressApp app;
+  app.render(c, ctx);
+  TEST_ASSERT_TRUE(test::findText(c, awtrixFont(), "192").found());
+  const int width = text::measure(awtrixFont(), rt.wifi.endpoint).inkWidth();
+  ctx.nowMs += 800 + ((width - c.width()) * 1000 + 23) / 24;
+  c.clear();
+  app.render(c, ctx);
+  TEST_ASSERT_TRUE(test::findText(c, awtrixFont(), "254").found());
 }
 
 static uint32_t timeInk(Settings& s, int second, int64_t nowMs) {
@@ -477,6 +526,8 @@ static void test_boot_info_with_nothing_to_show_ends_at_once() {
 
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_ip_app_shows_the_current_address_and_connection_state);
+  RUN_TEST(test_ip_app_scrolls_the_entire_address);
   RUN_TEST(test_timeapp_separator_blinks);
   RUN_TEST(test_timeapp_separator_pulses);
   RUN_TEST(test_timeapp_12h_no_leading_zero);

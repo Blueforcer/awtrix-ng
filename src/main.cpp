@@ -12,6 +12,7 @@
 #include "core/ScreenDisplay.h"
 #include "system/ApplicationBootstrap.h"
 #include "core/apps/DefaultApps.h"
+#include "core/apps/builtin/IpAddressApp.h"
 #include "core/FrameClock.h"
 #include "core/net/DeviceUrl.h"
 #include "core/StrCase.h"
@@ -110,6 +111,7 @@ script::ScriptSlots g_scriptSlots;
 bool g_netWasConnected = false;
 std::string g_appliedTz, g_appliedNtp;
 std::unique_ptr<DefaultApps> g_builtinApps;
+IpAddressApp g_ipAddressApp;
 std::unique_ptr<ApplicationRuntime> g_runtime;
 bool g_usablePsram = false;
 
@@ -259,13 +261,15 @@ void setup() {
   services.lightConfig = [] { return g_cfg.lightConfig(); };
   bootstrap::mirrorServices(services, g_mirror);
   g_builtinApps.reset(new DefaultApps);
+  AppRegistry apps = g_builtinApps->registry();
+  apps.add(&g_ipAddressApp);
   g_runtime.reset(new ApplicationRuntime(g_board->matrixWidth(), g_board->matrixHeight(), services,
-                                          g_builtinApps->registry()));
+                                          apps));
   if (!g_runtime->ready()) {
     logf("matrix: no frame memory, using 32x8");
     g_runtime.reset();
     g_board->setMatrixLayout(MatrixLayout{});
-    g_runtime.reset(new ApplicationRuntime(32, 8, services, g_builtinApps->registry()));
+    g_runtime.reset(new ApplicationRuntime(32, 8, services, apps));
   }
   g_board->begin();
   if (!g_board->displayReady() &&
@@ -273,7 +277,7 @@ void setup() {
     logf("matrix: no driver memory, using 32x8");
     g_runtime.reset();
     g_board->setMatrixLayout(MatrixLayout{});
-    g_runtime.reset(new ApplicationRuntime(32, 8, services, g_builtinApps->registry()));
+    g_runtime.reset(new ApplicationRuntime(32, 8, services, apps));
     g_runtime->ready();
     g_board->begin();
   }
