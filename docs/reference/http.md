@@ -2885,8 +2885,8 @@ Device configuration: Wi-Fi, MQTT, time server, login and hardware. Each field e
 
 Reads the device configuration.
 
-**Request:** no body. Add `?secrets=1` to include `wifiPass`, `mqttPass` and `authPass`, for
-example for a backup. Without it, they are left out. In setup mode any `secrets` query parameter makes the request fail with `403 forbidden`,
+**Request:** no body. Add `?secrets=1` to include `wifiPass`, `mqttPass`, `authPass`<!-- only esp32 esp32-s3 -->, `wifiEapPass` and `scriptHostKey`<!-- /only -->,
+for example for a backup. Without it, they are left out. In setup mode any `secrets` query parameter makes the request fail with `403 forbidden`,
 because that access point is open. A request for secrets from another website answers
 `403 forbiddenOrigin` ([details](#cross-origin)). When authentication is on, this request needs it
 like any other.
@@ -2901,7 +2901,9 @@ curl "http://<awtrix-ip>/api/v1/system?secrets=1"
 
 ### PUT /api/v1/system
 
-In setup mode only `wifiSsid`, `wifiPass` and `hostname` may be written, as strings.
+In setup mode only `wifiSsid`, `wifiPass`, `hostname`<!-- only esp32 esp32-s3 -->,
+`wifiAuth`, `wifiEapUser`, `wifiEapPass`, `wifiEapTrust` and `wifiEapCa`<!-- /only --> may be
+written, as strings.
 Other fields, duplicate keys and malformed setup bodies answer `403 forbidden`.
 
 Changes one or more configuration fields.
@@ -2911,8 +2913,9 @@ Changes one or more configuration fields.
 * **Numbers are range-checked.** A value outside its range answers `422 validationFailed` with the
   key in `field`, and nothing is saved. The ranges are in the table below and in
   [Errors → `PUT /api/v1/system`](errors.md#put-apiv1system).
-* **Unknown keys are ignored.** Text fields (`tz`, `hostname`, `buttonCallback`, …) are not
-  checked either.<!-- only tc002 --> This clock has no wiring, orientation or `pin…` fields. They are
+* **Unknown keys are ignored.** Text fields such as `tz`, `hostname` and `buttonCallback` are not
+  checked.<!-- only esp32 esp32-s3 --> Enterprise Wi-Fi fields are validated together; see
+  [Wi-Fi](system.md#wi-fi).<!-- /only --><!-- only tc002 --> This clock has no wiring, orientation or `pin…` fields. They are
   ignored like unknown keys, whatever their value.<!-- /only -->
 <!-- only esp32 esp32-s3 -->
 * **Pin conflicts answer 400.** Duplicate pins, input-only pins and LED data pins outside the allowed

@@ -188,7 +188,7 @@ key. See [Panel](#panel-and-orientation).
 | Key | Type | Range | Default | Effect | Reboot |
 |---|---|---|---|---|---|
 | `wifiSsid` | string | - | `""` | Network name to join. Cannot be emptied with `PUT` (see above).<!-- only esp32 esp32-s3 --> PEAP requires 1–32 bytes without NUL.<!-- /only --> | yes |
-| `wifiPass` | string | - | `""` | Wi-Fi password. **Secret**: never returned; an empty value on write keeps the stored one. | yes |
+| `wifiPass` | string | - | `""` | Wi-Fi password. **Secret**: omitted from normal reads; an empty value on write keeps the stored one. | yes |
 <!-- only esp32 esp32-s3 -->
 | `wifiAuth` | string | `personal`, `peap` | `personal` | Select personal or open Wi-Fi, or WPA2-Enterprise with PEAP. | yes |
 | `wifiEapUser` | string | 1–127 bytes | `""` | Enterprise username. Used as both the outer identity and the login. | yes |
