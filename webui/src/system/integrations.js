@@ -253,21 +253,37 @@ function brokerTrustRows(page){
     'Not trusted. Compare the SHA-256 with your broker.',[fp,trust]);
   const cRow=actionRow('Broker CA',
     'Replaces public CAs and trusted certificates.',[ca,up,cDel,cIn]);
-  // One file with certificate and key, or one file each: the PEM blocks tell them apart.
-  const kIn=el('input',{type:'file',accept:'.pem,.crt,.cer,.key',multiple:''});
-  kIn.addEventListener('change',async()=>{
-    const x=(await Promise.all([...kIn.files].map(f=>f.text()))).join('\n');kIn.value='';
-    const blocks=x.match(/-----BEGIN ([A-Z0-9 ]+)-----[\s\S]*?-----END \1-----/g)||[];
-    const keys=blocks.filter(b=>/^-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(b));
-    const certs=blocks.filter(b=>b.startsWith('-----BEGIN CERTIFICATE-----'));
-    if(keys.length!==1||!certs.length){toast('Pick the certificate and its private key.',false);return;}
-    req('PUT','/api/v1/mqtt/tls/client',{certificate:certs.join('\n'),key:keys[0]}).then(done,toastErr);
-  });
-  const kUp=el('button',null,'Upload');kUp.addEventListener('click',()=>kIn.click());
+  // The client certificate: what is installed, then a field each for the certificate file and its
+  // key file. Upload sends both once both are chosen.
   const client=el('div',{class:'badge'});
   const kDel=armable(el('button',null,t('del')),()=>req('DELETE','/api/v1/mqtt/tls/client').then(done,toastErr));
+  const send=el('button',{class:'pri',disabled:true},'Upload');
+  const field=(accept,marker,missing)=>{
+    const f={text:'',name:el('div',{class:'badge'},'No file'),input:el('input',{type:'file',accept})};
+    f.input.addEventListener('change',async()=>{
+      const file=f.input.files[0];f.input.value='';
+      if(!file)return;
+      const text=await file.text();
+      if(!marker.test(text)){toast(missing,false);return;}
+      f.text=text;f.name.replaceChildren(file.name);
+      send.disabled=!(cert.text&&key.text);
+    });
+    f.choose=el('button',null,'Choose file…');f.choose.addEventListener('click',()=>f.input.click());
+    return f;
+  };
+  const cert=field('.pem,.crt,.cer',/-----BEGIN CERTIFICATE-----/,'That file holds no certificate.');
+  const key=field('.pem,.key',/-----BEGIN [A-Z ]*PRIVATE KEY-----/,'That file holds no private key.');
+  send.addEventListener('click',()=>req('PUT','/api/v1/mqtt/tls/client',{certificate:cert.text,key:key.text})
+    .then(r=>{
+      for(const f of [cert,key]){f.text='';f.name.replaceChildren('No file');}
+      send.disabled=true;done(r);
+    },toastErr));
   const kRow=actionRow('Client certificate',
-    'For brokers that want one. Pick the certificate and its key.',[client,kUp,kDel,kIn]);
+    'For brokers that want one. AWTRIX shows it only to a trusted broker.',[client,kDel]);
+  const certRow=actionRow('Certificate file',
+    'The client certificate in PEM, with its chain if your broker needs it.',[cert.name,cert.choose,cert.input]);
+  const keyRow=actionRow('Private key file',
+    'Its key in PEM, without a password. Upload sends both.',[key.name,key.choose,key.input,send]);
   function paintClient(c){
     kDel.style.display=c?'':'none';
     client.removeAttribute('title');
@@ -290,7 +306,7 @@ function brokerTrustRows(page){
     cDel.style.display=bad||d.ca==='uploaded'?'':'none';
     paintClient(d.client);
   }
-  page.panel.querySelector('#sec-mqtt .rows')?.append(mRow,cRow,kRow);
+  page.panel.querySelector('#sec-mqtt .rows')?.append(mRow,cRow,kRow,certRow,keyRow);
   paint({});
   poller(load,5000);
 }

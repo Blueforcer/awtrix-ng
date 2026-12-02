@@ -269,8 +269,10 @@ certificate**.
 1. Get a certificate for AWTRIX and its private key from the certificate authority your broker
    trusts. Both are PEM files, often named like `client.crt` and `client.key`. The key must not
    have a password.
-2. In the **MQTT** section, go to **Client certificate** and press **Upload**.
-3. Pick both files at once, or one file that holds both.
+2. In the **MQTT** section, press **Choose file…** next to **Certificate file** and pick the
+   certificate.
+3. Press **Choose file…** next to **Private key file** and pick the key.
+4. Press **Upload**.
 
 **Client certificate** shows the certificate's name and the day it ends. AWTRIX presents it the
 next time it connects to the broker. While it cannot connect, it tries again within a minute. No
