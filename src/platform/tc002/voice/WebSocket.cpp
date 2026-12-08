@@ -33,8 +33,10 @@
 namespace awtrix::tc002::voice {
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr std::size_t kMaxMessage = 65536, kMaxOutgoing = 8192, kMaxEvents = 32;
-constexpr std::size_t kMaxEventBytes = 131072, kMaxPackets = 16, kMaxHandshake = 8192;
+// kMaxEvents and kMaxEventBytes bound what arrives between two polls. A conversation agent streams
+// its reasoning and answer as hundreds of small intent-progress events within a few milliseconds.
+constexpr std::size_t kMaxMessage = 65536, kMaxOutgoing = 8192, kMaxEvents = 4096;
+constexpr std::size_t kMaxEventBytes = 2097152, kMaxPackets = 16, kMaxHandshake = 8192;
 constexpr auto kOpenTimeout = std::chrono::seconds(5);
 constexpr auto kPingAfter = std::chrono::seconds(15), kIdleTimeout = std::chrono::seconds(30);
 static_assert(kMaxOutgoing <= 0xFFFF, "outgoing frames use the 16-bit length");

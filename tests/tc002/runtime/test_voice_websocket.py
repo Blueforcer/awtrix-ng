@@ -31,8 +31,20 @@ def read_client_frame(conn):
     payload = read_exact(conn, length)
     return head[0], bytes(x ^ mask[i % 4] for i, x in enumerate(payload))
 
+def text_frame(payload):
+    if len(payload) < 126:
+        return bytes([0x81, len(payload)]) + payload
+    return bytes([0x81, 126]) + struct.pack("!H", len(payload)) + payload
+
+# One step of a conversation agent's reasoning, as Home Assistant sends it during a pipeline run.
+THOUGHT = (b'{"id":5,"type":"event","event":{"type":"intent-progress","data":{"chat_log_delta":'
+           b'{"thinking_content":" sure I"}},"timestamp":"2026-12-08T23:00:55.002142+00:00"}}')
+
 def serve_session(conn, mode):
-    if mode == "oversize":
+    if mode == "burst":
+        # The agent's reasoning and answer arrive at once: a thousand small events, over 128 KiB.
+        conn.sendall(text_frame(THOUGHT) * 1000 + text_frame(b"exact"))
+    elif mode == "oversize":
         conn.sendall(b"\x81\x7f" + struct.pack("!Q", 65537))
     elif mode == "binary":
         conn.sendall(b"\x82\x01x")
@@ -116,6 +128,7 @@ with tempfile.TemporaryDirectory(prefix="awtrix-voice-tls-") as directory:
     cert, key = certificate(directory, "localhost")
     other, _ = certificate(directory, "other")
     case("127.0.0.1", False, "", "echo", cert, key)
+    case("127.0.0.1", False, "", "burst", cert, key)
     case("localhost", True, cert, "echo", cert, key)
     case("localhost", True, other, "reject", cert, key)
     case("127.0.0.1", True, cert, "reject", cert, key)
@@ -125,5 +138,5 @@ with tempfile.TemporaryDirectory(prefix="awtrix-voice-tls-") as directory:
     case("127.0.0.1", False, "", "binary", cert, key)
     case("127.0.0.1", False, "", "masked", cert, key)
     case("127.0.0.1", False, "", "badaccept", cert, key)
-print("Voice transport: exact binary PCM, trusted TLS, untrusted CA, wrong hostname, no trust store, oversized, "
-      "fragmented with pings and close, binary, masked and bad accept passed")
+print("Voice transport: exact binary PCM, a burst of 1000 events between two polls, trusted TLS, untrusted CA, "
+      "wrong hostname, no trust store, oversized, fragmented with pings and close, binary, masked and bad accept passed")
