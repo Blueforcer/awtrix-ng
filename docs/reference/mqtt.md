@@ -24,6 +24,7 @@ milliseconds with an `...Ms` suffix, the color forms (`"#RRGGBB"` out; `"RRGGBB"
 | `mqttPass` | string | - | `""` | - | Password. |
 | `mqttPrefix` | string | - | `""` | - | Topic prefix `<P>`. Empty → the device uid. |
 | `haDiscovery` | bool | - | `false` | - | Announce AWTRIX to Home Assistant. |
+| `haMatrixTint` | bool | - | `false` | - | The Matrix light sets `colorTint` instead of `textColor`. |
 | `haPrefix` | string | - | `"homeassistant"` | - | Home Assistant discovery prefix. |
 
 These keys are part of the system configuration, not the settings – see
@@ -681,7 +682,7 @@ of them are described above.
 
 | Entity | Component | `cmps` key | Reads / writes |
 |---|---|---|---|
-| Matrix | `light` | `mat` | `cmd/display` (power), `cmd/settings` (brightness, `textColor`) |
+| Matrix | `light` | `mat` | `cmd/display` (power), `cmd/settings` (brightness, `textColor`, or `colorTint` when `haMatrixTint` is on) |
 | Indicator 1 | `light` | `ind1` | `cmd/indicators/1` |
 | Indicator 2 | `light` | `ind2` | `cmd/indicators/2` |
 | Indicator 3 | `light` | `ind3` | `cmd/indicators/3` |
@@ -764,7 +765,7 @@ the number of clicks in `steps`.<!-- /only -->
   the clock has a light sensor. The slider shows the brightness the display really uses, so with
   auto-brightness on it moves with the room light. Set **Brightness mode** to `Manual` to control
   the display with the slider.<!-- /only -->
-- **Matrix – RGB** writes `textColor`, the **default text color** – it does not tint the display.
+- **Matrix – RGB** writes `textColor`, the **default text color**. With `haMatrixTint` on it writes `colorTint` instead, which tints the whole display. `colorTint` left unset reads back as white.
 - **Indicator *n*** writes `indicators[n]`. The switch turns it on in white; use the color picker
   for other colors. There is no "on with the last color" command. Both stop blinking and fading.
   `blinkMs` and `fadeMs` can only be set with `<P>/cmd/indicators/<id>`.

@@ -4367,6 +4367,7 @@ components:
             SHA-256 of the trusted broker certificate, as GET /api/v1/mqtt/tls reports it
             pending. Empty trusts none. Applies at the next connection attempt.
         haDiscovery: { type: boolean, default: false, description: Home Assistant auto-discovery }
+        haMatrixTint: { type: boolean, default: false, description: "Matrix light sets colorTint instead of textColor. Discovery is published again while connected." }
         haPrefix: { type: string, default: homeassistant }
         # --- time ---
         ntpServer: { type: string, default: pool.ntp.org, description: "Applied immediately. The clock syncs again with the new server." }

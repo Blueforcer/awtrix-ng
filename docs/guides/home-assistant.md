@@ -159,7 +159,7 @@ The display itself, with brightness and RGB.
 |---|---|---|
 | State | `power` | Turns the display on and off. |
 | Brightness | `brightness` | 0–255. |
-| RGB | `textColor` | The **global text color**: the color apps draw their text in. It does not tint the display. |
+| RGB | `textColor`, or `colorTint` when `haMatrixTint` is on | The **global text color** by default: the color apps draw their text in. With **Matrix light tint** on, it sets the color tint of the whole display. |
 
 <!-- only esp32 esp32-s3 -->
 While auto-brightness is on, the display follows the light sensor. See

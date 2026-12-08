@@ -86,6 +86,9 @@ static void test_every_type_reads_its_value() {
   TEST_ASSERT_EQUAL_INT(2, after(R"({"panels":2})").panels);
 
   TEST_ASSERT_FALSE(after(R"({"scriptingEnabled":false})").scriptingEnabled);
+  TEST_ASSERT_FALSE(after(R"({})").haMatrixTint);
+  TEST_ASSERT_TRUE(after(R"({"haMatrixTint":true})").haMatrixTint);
+  TEST_ASSERT_FALSE(after(R"({"haMatrixTint":false})").haMatrixTint);
   changesNothing("{}");
 }
 
@@ -155,7 +158,9 @@ static void test_panel_color_order_travels_by_name() {
 }
 
 static void test_the_whole_table_round_trips() {
-  const DeviceConfig src = seeded();
+  DeviceConfig src = seeded();
+  src.haDiscovery = true;
+  src.haMatrixTint = true;
   DeviceConfig back;
   back.applyRead(api::JsonReader(written(src, true)));
   TEST_ASSERT_EQUAL_STRING(dump(src).c_str(), dump(back).c_str());

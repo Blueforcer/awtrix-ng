@@ -16,6 +16,7 @@ struct DiscoveryContext : PlatformEntities {
   std::string hostname;
   std::string version;
   std::string url;
+  bool matrixTint = false;
   bool hasBattery = false;
   bool hasLightSensor = false;
   bool hasTemperature = false;

@@ -32,6 +32,7 @@ const SYSF={
  mqttPass:F('mqtt','secret','Password','Leave empty to keep the saved password.'),
  mqttPrefix:F('mqtt','text','Topic prefix','Empty = device ID.'),
  haDiscovery:F('mqtt','toggle','HA discovery','Announce the device to Home Assistant.'),
+ haMatrixTint:F('mqtt','toggle','Matrix light tint','The Matrix light sets color tint instead of text color.'),
  haPrefix:F('mqtt','text','HA prefix','Empty = homeassistant.'),
  ntpServer:F('time','text','NTP server','Time source. Default: pool.ntp.org.'),
  tzName:F('time','tz','Timezone','Daylight saving switches automatically.',

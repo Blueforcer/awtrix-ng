@@ -157,6 +157,18 @@ void test_matrix_light_targets_the_existing_command_topics() {
   TEST_ASSERT_EQUAL_STRING("~/state/device", str(m, "stat_t").c_str());
   TEST_ASSERT_EQUAL_STRING("~/cmd/settings", str(m, "bri_cmd_t").c_str());
   TEST_ASSERT_EQUAL_STRING("~/state/settings", str(m, "rgb_stat_t").c_str());
+  TEST_ASSERT_EQUAL_STRING("{\"textColor\":[{{ red }},{{ green }},{{ blue }}]}",
+                           str(m, "rgb_cmd_tpl").c_str());
+  TEST_ASSERT_TRUE(str(m, "rgb_val_tpl").find("value_json.textColor") != std::string::npos);
+
+  DiscoveryContext tint = baseContext();
+  tint.matrixTint = true;
+  const JsonReader tinted = at(at(parsed(emitToString(tint)), "cmps"), "mat");
+  TEST_ASSERT_EQUAL_STRING("{\"colorTint\":[{{ red }},{{ green }},{{ blue }}]}",
+                           str(tinted, "rgb_cmd_tpl").c_str());
+  const std::string tintState = str(tinted, "rgb_val_tpl");
+  TEST_ASSERT_TRUE(tintState.find("value_json.colorTint") != std::string::npos);
+  TEST_ASSERT_TRUE(tintState.find("#FFFFFF") != std::string::npos);
 }
 
 struct Expected {

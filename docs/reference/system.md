@@ -235,6 +235,7 @@ the reason for each drop.<!-- /only -->
 <!-- /only -->
 | `mqttPrefix` | string | - | `""` | Start of every topic. Empty → the device uid (MAC address in lowercase, without colons). Used for `<prefix>/cmd/#`, `<prefix>/availability` and `<prefix>/state/*`. | yes |
 | `haDiscovery` | bool | - | `false` | Announce AWTRIX to Home Assistant on `<haPrefix>/device/<uid>/config`. The MQTT topics stay the same either way. Applies at once while connected. Switching it off removes AWTRIX from Home Assistant. | no |
+| `haMatrixTint` | bool | - | `false` | The Home Assistant Matrix light sets `colorTint` instead of `textColor`. Applies at once while connected: discovery is published again. | no |
 | `haPrefix` | string | - | `"homeassistant"` | Home Assistant discovery prefix. Empty → `homeassistant`. When you change it, AWTRIX removes the announcement from the old topic and publishes it on the new one. | no |
 
 ```bash

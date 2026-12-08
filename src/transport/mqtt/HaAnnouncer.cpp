@@ -29,6 +29,7 @@ void HaAnnouncer::configure(const DeviceConfig& cfg, IBoard& board, const sound:
   ISensorBus& sensors = board.sensors();
   ctx_.prefix = prefix;
   ctx_.haPrefix = cfg.haPrefix.empty() ? std::string("homeassistant") : cfg.haPrefix;
+  ctx_.matrixTint = cfg.haMatrixTint;
   ctx_.uid = uid;
   ctx_.hostname = hostname;
   ctx_.version = AWTRIX_NG_VERSION;
