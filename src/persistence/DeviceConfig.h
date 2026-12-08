@@ -28,6 +28,7 @@ struct DeviceConfig : PlatformConfig {
   uint16_t mqttPort = 1883;
   std::string mqttUser, mqttPass, mqttPrefix;
   bool haDiscovery = false;
+  bool haMatrixTint = false;
   std::string haPrefix = "homeassistant";
 
   std::string ntpServer = "pool.ntp.org";

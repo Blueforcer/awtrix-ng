@@ -69,7 +69,7 @@ enum Gate : unsigned char {
 
 // Volume: body is the entity's name, icon and settings key, each ended by a NUL; the payload
 // around them is the same for every volume.
-enum Dynamic : unsigned char { NoExtra = 0, TransitionOptions = 1, Volume = 2 };
+enum Dynamic : unsigned char { NoExtra = 0, TransitionOptions = 1, Volume = 2, MatrixRgb = 3 };
 
 struct Component {
   const char* key;
@@ -80,10 +80,11 @@ struct Component {
 
 // One entry per Home Assistant entity. body is the entity's discovery payload verbatim, in HA's
 // abbreviated keys (cmd_t, stat_t, val_tpl, ...); emitComponents adds the "~" base and uniq_id.
+// MatrixRgb appends the Matrix light's RGB keys, aimed at textColor or colorTint.
 constexpr Component kComponents[] = {
     {"mat",
-     R"J("p":"light","name":"Matrix","ic":"mdi:clock-digital","cmd_t":"~/cmd/display","pl_on":"{\"power\":true}","pl_off":"{\"power\":false}","stat_t":"~/state/device","stat_val_tpl":"{% if value_json.matrixPower %}{\"power\":true}{% else %}{\"power\":false}{% endif %}","bri_cmd_t":"~/cmd/settings","bri_cmd_tpl":"{\"brightness\":{{ value }}}","bri_stat_t":"~/state/device","bri_val_tpl":"{{ value_json.brightness }}","rgb_cmd_t":"~/cmd/settings","rgb_cmd_tpl":"{\"textColor\":[{{ red }},{{ green }},{{ blue }}]}","rgb_stat_t":"~/state/settings","rgb_val_tpl":"{{ value_json.textColor[1:3]|int(base=16) }},{{ value_json.textColor[3:5]|int(base=16) }},{{ value_json.textColor[5:7]|int(base=16) }}")J",
-     Always, NoExtra},
+     R"J("p":"light","name":"Matrix","ic":"mdi:clock-digital","cmd_t":"~/cmd/display","pl_on":"{\"power\":true}","pl_off":"{\"power\":false}","stat_t":"~/state/device","stat_val_tpl":"{% if value_json.matrixPower %}{\"power\":true}{% else %}{\"power\":false}{% endif %}","bri_cmd_t":"~/cmd/settings","bri_cmd_tpl":"{\"brightness\":{{ value }}}","bri_stat_t":"~/state/device","bri_val_tpl":"{{ value_json.brightness }}")J",
+     Always, MatrixRgb},
 
     {"ind1",
      R"J("p":"light","name":"Indicator 1","ic":"mdi:arrow-top-right-thick","on_cmd_type":"first","cmd_t":"~/cmd/indicators/1","pl_on":"{\"color\":[255,255,255]}","pl_off":"{\"color\":[0,0,0]}","stat_t":"~/state/device","stat_val_tpl":"{% if value_json.indicators[0].on %}{\"color\":[255,255,255]}{% else %}{\"color\":[0,0,0]}{% endif %}","rgb_cmd_t":"~/cmd/indicators/1","rgb_cmd_tpl":"{\"color\":[{{ red }},{{ green }},{{ blue }}]}","rgb_stat_t":"~/state/device","rgb_val_tpl":"{{ value_json.indicators[0].color[1:3]|int(base=16) }},{{ value_json.indicators[0].color[3:5]|int(base=16) }},{{ value_json.indicators[0].color[5:7]|int(base=16) }}")J",
@@ -190,6 +191,23 @@ bool gated(unsigned char gate, const DiscoveryContext& ctx) {
   return true;
 }
 
+// colorTint is null while tint is off, which is the same as white. textColor is always a hex string.
+void emitMatrixRgb(IByteSink& sink, bool tint) {
+  const char* key = tint ? "colorTint" : "textColor";
+  sink.put(",\"rgb_cmd_t\":\"~/cmd/settings\",\"rgb_cmd_tpl\":\"{\\\"");
+  sink.put(key);
+  sink.put("\\\":[{{ red }},{{ green }},{{ blue }}]}\",\"rgb_stat_t\":\"~/state/settings\","
+           "\"rgb_val_tpl\":\"");
+  if (tint) {
+    sink.put("{% set c = value_json.colorTint or '#FFFFFF' %}"
+             "{{ c[1:3]|int(base=16) }},{{ c[3:5]|int(base=16) }},{{ c[5:7]|int(base=16) }}");
+  } else {
+    sink.put("{{ value_json.textColor[1:3]|int(base=16) }},{{ value_json.textColor[3:5]|int(base=16) }},"
+             "{{ value_json.textColor[5:7]|int(base=16) }}");
+  }
+  sink.put('"');
+}
+
 void emitComponent(const DiscoveryContext& ctx, IByteSink& sink, const char* key, const char* body,
                    unsigned char dyn, bool& first) {
   if (!first) sink.put(',');
@@ -216,6 +234,7 @@ void emitComponent(const DiscoveryContext& ctx, IByteSink& sink, const char* key
     sink.put(" }}\"");
   } else {
     sink.put(body);
+    if (dyn == MatrixRgb) emitMatrixRgb(sink, ctx.matrixTint);
   }
   if (dyn == TransitionOptions) {
     sink.put(",\"ops\":[");

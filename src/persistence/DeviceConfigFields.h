@@ -21,6 +21,7 @@
   X(mqttPass, "mpass", 1, None)                \
   X(mqttPrefix, "mprefix", 0, None)            \
   X(haDiscovery, "hadisc", 0, None)            \
+  X(haMatrixTint, "hamattint", 0, None)        \
   X(haPrefix, "haprefix", 0, None)             \
   X(ntpServer, "ntp", 0, None)                 \
   X(tz, "tz", 0, None)                         \

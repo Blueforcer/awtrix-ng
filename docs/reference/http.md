@@ -2983,6 +2983,7 @@ curl -X PUT http://<awtrix-ip>/api/v1/system \
 <!-- /only -->
 | `mqttPrefix` | string | `""` | empty uses the device id |
 | `haDiscovery` | boolean | `false` | Home Assistant auto-discovery |
+| `haMatrixTint` | boolean | `false` | Matrix light sets `colorTint` instead of `textColor` |
 | `haPrefix` | string | `"homeassistant"` | |
 | `ntpServer` | string | `"pool.ntp.org"` | |
 | `tz` | string | `"CET-1CEST,M3.5.0,M10.5.0/3"` | POSIX time zone text, including daylight-saving rules |
