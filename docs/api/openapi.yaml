@@ -2740,7 +2740,7 @@ paths:
                 properties:
                   config:
                     type: object
-                    required: [enabled, wakeWord, wakeSensitivity, wakeCutoff, wakeInterrupts, earlyAnswer, confirm, confirmAreas, assistant, url, pipeline, device, tokenSet]
+                    required: [enabled, wakeWord, wakeSensitivity, wakeCutoff, wakeInterrupts, earlyAnswer, reportExchanges, confirm, confirmAreas, assistant, url, pipeline, device, tokenSet]
                     properties:
                       enabled: { type: boolean, description: "true while assistant is ha." }
                       wakeWord: { type: boolean, description: "Saying the wake word starts the assistant." }
@@ -2748,6 +2748,7 @@ paths:
                       wakeCutoff: { type: [number, "null"], minimum: 0.3, maximum: 0.99, description: "How sure the clock must be that it heard the wake word. Replaces wakeSensitivity while set. null when not set." }
                       wakeInterrupts: { type: boolean, description: "true: with the wake word on, saying it while Home Assistant thinks or speaks stops the answer and starts a new request." }
                       earlyAnswer: { type: boolean, description: "true: the clock plays an MP3 answer while it still loads it." }
+                      reportExchanges: { type: boolean, description: "true: each question and Home Assistant's answer also go out over MQTT on <prefix>/state/voice/exchange. false by default." }
                       confirm: { type: string, enum: [speech, tone, areas], description: "How the clock confirms a command Home Assistant carried out itself: its spoken answer, a short tone instead, or the tone only when everything the command switched lies in confirmAreas." }
                       confirmAreas: { type: array, items: { type: string }, description: "Home Assistant area IDs for areas, each once." }
                       assistant: { type: string, pattern: "^(off|ha|app:[A-Za-z0-9_-]{1,32})$", description: "Who answers the knob, the wake word, MQTT and the API: off for nobody, ha for Home Assistant, app:<name> for an app." }
@@ -2796,6 +2797,7 @@ paths:
                 wakeCutoff: { type: [number, "null"], minimum: 0.3, maximum: 0.99, description: "How sure the clock must be that it heard the wake word. Replaces wakeSensitivity while set. Lower hears from further away and starts by mistake more often. null removes it." }
                 wakeInterrupts: { type: boolean, description: "true (default): with the wake word on, saying it while Home Assistant thinks or speaks stops the answer, and the clock listens for a new question in the same conversation. false: the clock does not listen for the wake word while Home Assistant handles a request." }
                 earlyAnswer: { type: boolean, description: "true (default): an MP3 answer starts once its beginning has arrived, and the rest loads while it plays. false: the clock loads the whole answer first." }
+                reportExchanges: { type: boolean, description: "true: the clock sends each question and Home Assistant's answer to <prefix>/state/voice/exchange, not retained, for example for a log in Home Assistant. Anyone who can read the broker sees them. false (default): nothing is sent. Switched on, it sends only exchanges that come after." }
                 confirm: { type: string, enum: [speech, tone, areas], description: "speech (default): Home Assistant's spoken answer confirms a command it carried out itself. tone: a short tone instead. areas: the tone only when everything the command switched lies in confirmAreas. Questions, answers from a conversation agent, failed commands and errors are always spoken. The clock connects again." }
                 confirmAreas: { type: array, maxItems: 32, items: { type: string, minLength: 1, maxLength: 64, pattern: '^[!#-\[\]-~]+$' }, description: "Home Assistant area IDs for confirm areas. An ID given twice counts once. [] chooses none. The clock connects again." }
                 assistant: { type: string, pattern: "^(off|ha|app:[A-Za-z0-9_-]{1,32})$", description: "off (default), ha or app:<name>. The name is an app name: not active, next, previous or order. With an app, every trigger opens the app." }

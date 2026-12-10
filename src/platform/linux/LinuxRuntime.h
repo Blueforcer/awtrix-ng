@@ -263,6 +263,7 @@ class LinuxRuntime {
   ha::KnobEvents knobEvents_;
   std::vector<ha::Entity> mqttEntities_;
   tc002::voice::StateReport voiceState_;
+  tc002::voice::ExchangeReport voiceExchange_;
   SettingsSaver settingsSaver_;
   int64_t nextFrame_ = 0;
   bool displayFailed_ = false;

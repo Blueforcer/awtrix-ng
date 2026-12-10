@@ -255,6 +255,44 @@ actions:
 
 The two seconds keep the TV paused between a question back and your answer.
 
+### Keep a log of questions and answers
+
+The clock can send each question and Home Assistant's answer to your MQTT broker, for example for a
+log of the day in Home Assistant. This is off by default, because anyone who can read the broker
+sees what was asked.
+
+1. Open **System → Voice assistant** in the web UI.
+2. Switch on **Report questions and answers over MQTT**.
+
+After each answer, the clock sends one message to
+[`<prefix>/state/voice/exchange`](../reference/mqtt.md#statevoiceexchange). It holds what Home
+Assistant heard, its answer as text, the conversation and whether Home Assistant answered by itself:
+
+```json
+{"question":"What's the weather tomorrow?","answer":"Sunny, up to 12 degrees.","conversation_id":"01JX4N0Q8M2V","local":false}
+```
+
+An automation can write each exchange into a to-do list, for example one of the Local To-do
+integration. Replace `awtrixNG` with your clock's prefix. The entity ID depends on the name of
+your list:
+
+```yaml
+alias: Log what the clock was asked
+mode: queued
+triggers:
+  - trigger: mqtt
+    topic: awtrixNG/state/voice/exchange
+actions:
+  - action: todo.add_item
+    target:
+      entity_id: todo.voice_log
+    data:
+      item: "{{ now().strftime('%H:%M') }} {{ trigger.payload_json.question }}"
+      description: "{{ trigger.payload_json.answer }}"
+```
+
+The messages are not retained, so the broker keeps none of them.
+
 ## Ask an AI with Lumen Assistant {#lumen-assistant}
 
 Lumen Assistant answers your question with an AI service and needs no Home Assistant. It sends what
@@ -412,6 +450,9 @@ an app answers. With **Stop the answer with the wake word** on, it also listens 
 handles a request. The clock itself listens for its wake word. While it listens, it keeps at most the
 last second of sound in memory and stores nothing. Only the request after the wake word goes to
 Home Assistant.
+
+With **Report questions and answers over MQTT** on, the clock also sends each question and Home
+Assistant's answer as text to your MQTT broker. Anyone who can read the broker sees them.
 
 With an app as the assistant, the app records what you say and decides where it goes, for example
 to a speech service on the internet. Any app that uses voice can record while it is shown, also

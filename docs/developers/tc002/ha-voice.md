@@ -169,6 +169,18 @@ ends the same way. If the tone cannot play, the answer does. An answer that alre
 loads is not replaced. Home Assistant has already written the answer and started its speech by then,
 so the tone saves the time it takes to play, not that work.
 
+**Reporting exchanges.** With `reportExchanges` on, each question and its answer go to
+`<prefix>/state/voice/exchange` as `{"question","answer","conversation_id","local"}`, not retained
+(`VoiceMqtt::exchangeJson`). The setting is off by default. The question reaches Home Assistant
+either way, but every client of the broker could read the report. `AssistSession` keeps
+`stt_output.text` from `stt-end` and clears it when a run starts. At `intent-end` it records an
+`AssistSession::Exchange`: that text, the plain speech, the conversation ID and `processed_locally`,
+with a count that goes up by one. A stopped run records nothing, because its late events are ignored.
+`LinuxRuntime::tickNetwork` publishes next to `state/voice` when `ExchangeReport::due` says so: once
+per new count while the setting is on and the broker is connected. While the setting is off, every
+count is marked as seen, so switching it on sends nothing from before. While the broker is away,
+only the latest exchange waits.
+
 **Timing.** The microphone starts only after Home Assistant's `stt-start`, with a 5 s deadline for
 Home Assistant and 1.5 s for the stream's start. A short press while Home Assistant is preparing
 cancels at once; a late readiness cannot start a recording. The daemon's boot-relative
@@ -218,9 +230,9 @@ request keeps it. It goes with the next `begin`, after
 `AssistSession::kLastErrorMs` (five minutes) or with `cancel`. The web UI has a label and a fix for
 every code. `POST /api/v1/voice` saves the supplied
 fields (`assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`,
-`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `confirm`, `confirmAreas`) and reconnects, unless only `wakeWord`,
-`wakeSensitivity`, `wakeCutoff`, `wakeInterrupts` or `earlyAnswer` changed: that leaves the
-connection and a running request alone.
+`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `confirm`, `confirmAreas`) and reconnects,
+unless only `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`, `earlyAnswer` or
+`reportExchanges` changed: that leaves the connection and a running request alone.
 
 `assistant` names who answers the knob, the wake word, MQTT and the API: `off` (the default), `ha` or
 `app:<name>`. It is the only stored state. `enabled` is not written to the file. Reading, it is true for
@@ -272,6 +284,8 @@ starting while the hub stops its stream, and an upstream failure that ends both 
 `test_assist_session.cpp` also covers the `assistant` setting, `enabled` in both directions, every
 older file shape and which reason a failure leaves, for how long, and an answer stopped by the knob or
 the wake word: the `unsubscribe_events`, the ignored rest of the run and the resumed conversation.
+It also checks the exchange each answer records and the `reportExchanges` setting.
+`test_voice_mqtt.cpp` checks the exchange's JSON and when `ExchangeReport` sends it.
 `test_assistant_router.cpp` checks when the wake word stays through a request and stops the answer. `webui/test/voice-card.test.js` checks the setup from scratch, every state, the assistant choice and that every error code the firmware reports has a label and a fix in the
 web UI.
 

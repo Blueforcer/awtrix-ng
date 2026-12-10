@@ -91,5 +91,39 @@ int main() {
         "the sensor lists every state");
   check(text(api::memberValue(cmps, "assist"), "p") == "button", "the button stays next to it");
 
-  std::puts("voice mqtt: start command, refusal, foreign topics, the Home Assistant button and the assist state passed");
+  // An exchange goes out as it was said: quotes, backslashes and line breaks escaped, any other text
+  // as it is, so the log in Home Assistant reads what was asked.
+  voice::AssistSession::Exchange said;
+  said.question = "What time is it in \"Paris\"?\nAnd in C:\\Rome?";
+  said.answer = "In Paris it is “a quarter past ten”, as here. À bientôt!";
+  said.conversation = "01JXYZ";
+  said.local = true;
+  said.count = 4;
+  const std::string json = voice::exchangeJson(said);
+  check(json == R"({"question":"What time is it in \"Paris\"?\nAnd in C:\\Rome?",)"
+                R"("answer":"In Paris it is “a quarter past ten”, as here. À bientôt!",)"
+                R"("conversation_id":"01JXYZ","local":true})",
+        "the exchange as JSON: " + json);
+  const api::JsonReader back{std::string_view(json)};
+  bool local = false;
+  check(text(back, "question") == said.question && text(back, "answer") == said.answer &&
+            text(back, "conversation_id") == said.conversation && api::memberValue(back, "local").asBool(local) &&
+            local,
+        "and it reads back as it was");
+  said.local = false;
+  check(voice::exchangeJson(said).find(R"("local":false)") != std::string::npos, "an answer of the agent says so");
+
+  voice::ExchangeReport exchanges;
+  check(!exchanges.due(0, true, true), "nothing before the first exchange");
+  check(!exchanges.due(1, false, true) && !exchanges.due(2, false, true), "nothing while the setting is off");
+  check(!exchanges.due(2, true, true), "and switching it on sends nothing from before");
+  check(exchanges.due(3, true, true) && !exchanges.due(3, true, true), "each new exchange once");
+  check(!exchanges.due(4, true, false) && !exchanges.due(5, true, false),
+        "nothing while the broker cannot be reached");
+  check(exchanges.due(5, true, true) && !exchanges.due(5, true, true), "then only the latest exchange");
+  check(!exchanges.due(6, true, false) && !exchanges.due(6, false, false) && !exchanges.due(6, true, true),
+        "switching it off drops the exchange that waits for the broker");
+
+  std::puts("voice mqtt: start command, refusal, foreign topics, the Home Assistant button, the assist state and "
+            "the exchanges passed");
 }

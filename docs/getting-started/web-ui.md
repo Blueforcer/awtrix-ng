@@ -667,7 +667,9 @@ the clock connected, you also find **HA assistant** and **Room device** there. W
 **Stop the answer with the wake word** lets the wake word stop an answer and ask anew, **Play the
 answer while it loads** starts the answer before all of it has arrived, and **Confirm commands**
 chooses between Home Assistant's spoken answer and a short tone, everywhere or only in the **Areas**
-you tick. See [Voice assistant](../guides/voice.md).
+you tick. **Report questions and answers over MQTT** sends each question and its answer to the
+broker, for [a log in Home Assistant](../guides/voice.md#keep-a-log-of-questions-and-answers). See
+[Voice assistant](../guides/voice.md).
 
 ### iPhone
 

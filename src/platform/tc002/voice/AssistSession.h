@@ -43,6 +43,13 @@ class AssistSession {
     // cannot, and the answer plays. Without it the answer always plays.
     std::function<bool()> chime{};
   };
+  // A question as Home Assistant heard it and its answer, for a log of what was asked. count goes
+  // up with each answer, so a reader tells a new exchange from one it has seen, also a repeat.
+  struct Exchange {
+    std::string question, answer, conversation;
+    bool local = false;
+    unsigned count = 0;
+  };
   explicit AssistSession(Ports ports) : ports_(std::move(ports)), microphone_(std::move(ports_.microphone)) {}
   void connecting(const Config& config, int64_t now);
   void text(std::string_view json, int64_t now);
@@ -83,6 +90,8 @@ class AssistSession {
   // Home Assistant's error code when it would not say what lies in the chosen areas, or would not
   // list the areas; "" when it did.
   const std::string& areasError() const { return areasError_; }
+  // The last exchange Home Assistant answered; count is 0 before the first.
+  const Exchange& exchange() const { return exchange_; }
   static const char* name(State state);
 
  private:
@@ -122,6 +131,9 @@ class AssistSession {
   bool supported_ = false;
   bool stt_ = false, recognitionEnded_ = false, runEnded_ = false, playbackEnded_ = false;
   std::string conversation_;
+  // What Home Assistant heard in this run: the answer completes the exchange with it.
+  std::string question_;
+  Exchange exchange_;
   // Where run-start said the answer is served while it is spoken; empty when it is not streamed.
   Answer streamed_;
   // The answer began to play before tts-end.

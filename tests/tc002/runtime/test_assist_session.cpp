@@ -237,6 +237,53 @@ void wakeInterruptsSetting() {
   ::rmdir(folder);
 }
 
+// reportExchanges is off unless switched on, as anyone who reads the broker would see what someone
+// asked; it is kept across a restart and needs no new connection.
+void reportExchangesSetting() {
+  char folder[] = "/tmp/voice-report-XXXXXX";
+  check(::mkdtemp(folder) != nullptr, "a private folder");
+  const std::string path = std::string(folder) + "/voice.json";
+  {
+    ConfigStore store(folder);
+    ConfigStore::Rejection rejection;
+    check(store.load() && !store.get().reportExchanges &&
+              store.publicJson().find(R"("reportExchanges":false)") != std::string::npos,
+          "a fresh clock reports nothing of what was asked, and says so");
+    check(store.update(R"({"reportExchanges":true})", rejection) && store.get().reportExchanges &&
+              store.publicJson().find(R"("reportExchanges":true)") != std::string::npos,
+          "switched on and shown");
+    for (const char* bad :
+         {R"({"reportExchanges":"yes"})", R"({"reportExchanges":1})", R"({"reportExchanges":null})"}) {
+      rejection = {};
+      check(!store.update(bad, rejection) && rejection.field == "reportExchanges" && store.get().reportExchanges,
+            std::string("refused: ") + bad);
+    }
+    check(store.update(R"({"wakeWord":true})", rejection) && store.get().reportExchanges,
+          "a request without it keeps it");
+    Config off = store.get();
+    off.reportExchanges = false;
+    check(onlyWakeChanged(store.get(), off), "it is no connection setting");
+  }
+  {
+    ConfigStore saved(folder);
+    ConfigStore::Rejection rejection;
+    check(saved.load() && saved.get().reportExchanges, "it stays on after a restart");
+    check(saved.update(R"({"reportExchanges":false})", rejection) && !saved.get().reportExchanges &&
+              saved.publicJson().find(R"("reportExchanges":false)") != std::string::npos,
+          "and switches off again");
+  }
+  {
+    ConfigStore saved(folder);
+    check(saved.load() && !saved.get().reportExchanges, "off stays off after a restart");
+  }
+  std::ofstream(path, std::ios::trunc) << R"({"enabled":true,"url":"http://ha:8123","token":"t"})";
+  ::chmod(path.c_str(), 0600);
+  ConfigStore older(folder);
+  check(older.load() && !older.get().reportExchanges, "a file from before the setting reports nothing");
+  check(older.erase(), "erase");
+  ::rmdir(folder);
+}
+
 void savedFilesKeepTheirMeaning() {
   struct Shape {
     const char* file;
@@ -822,6 +869,41 @@ void aStoppedAnswerResumesTheConversation() {
   }
 }
 
+// Each answer completes an exchange with what Home Assistant heard. The count tells a new exchange
+// from the last one, also when both read the same.
+void anAnswerCompletesTheExchange() {
+  Rig r;
+  check(r.session.exchange().count == 0, "nothing was asked on a fresh clock");
+  r.begin();
+  answer(r, 2, 110, false, 0, R"(It is called \"Felix\".)");
+  {
+    const AssistSession::Exchange& e = r.session.exchange();
+    check(e.count == 1 && e.question == "What time is it?" && e.answer == "It is called \"Felix\"." &&
+              e.conversation == "c1" && !e.local,
+          "the question, the answer as text, the conversation, and that the agent answered");
+  }
+  check(r.session.begin(200), "the next request");
+  answer(r, 3, 210, false, 1, R"(It is called \"Felix\".)");
+  check(r.session.exchange().count == 2 && r.session.exchange().local,
+        "the same exchange again counts again, and Home Assistant answered it by itself");
+  check(r.session.begin(300), "a request that is stopped");
+  r.session.text(runEvent(4, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), 310);
+  r.session.text(runEvent(4, "stt-start"), 311);
+  r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Started, 0, 0, 312, false, {}, {}}, 312);
+  r.session.text(runEvent(4, "stt-end", R"({"stt_output":{"text":"Turn on the light"}})"), 313);
+  check(r.session.stop(), "stopped while Home Assistant thinks");
+  r.session.text(runEvent(4, "intent-end", R"({"intent_output":{"conversation_id":"c1"}})"), 314);
+  check(r.session.exchange().count == 2, "what Home Assistant still answers for it is no exchange");
+  check(r.session.begin(400), "the next request");
+  r.session.text(runEvent(6, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), 410);
+  r.session.text(runEvent(6, "stt-start"), 411);
+  r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Started, 0, 0, 412, false, {}, {}}, 412);
+  r.session.text(runEvent(6, "intent-end", R"({"intent_output":{"conversation_id":"c2"}})"), 413);
+  check(r.session.exchange().count == 3 && r.session.exchange().question.empty() &&
+            r.session.exchange().conversation == "c2",
+        "an answer without what Home Assistant heard has no question, never the one of the run before");
+}
+
 // How a command is confirmed: Home Assistant's spoken answer unless chosen otherwise, kept across a
 // restart, and a reason to connect again.
 void confirmSetting() {
@@ -1167,6 +1249,7 @@ int main() {
   wakeCutoffSetting();
   earlyAnswerSetting();
   wakeInterruptsSetting();
+  reportExchangesSetting();
   confirmSetting();
   aToneConfirmsACommand();
   aToneInChosenAreas();
@@ -1181,6 +1264,7 @@ int main() {
   aLocalAnswerWithAQuestionListensAgain();
   aPressStopsTheAnswer();
   aStoppedAnswerResumesTheConversation();
+  anAnswerCompletesTheExchange();
   asksHomeAssistantToCleanTheAudio();
   sendsWhatTheHubHeldBack();
   anEarlyAnswerPlaysOnce();

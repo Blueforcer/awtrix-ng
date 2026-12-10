@@ -205,6 +205,8 @@ bool AssistSession::startRun(int64_t now) {
   stt_ = recognitionEnded_ = runEnded_ = playbackEnded_ = false;
   continues_ = spoke_ = early_ = confirmOnly_ = false;
   streamed_ = {};
+  // A run that ends without an answer leaves nothing to pair with the next run's answer.
+  question_.clear();
   questionEnded_ = -1;
   microphone_.cancel();
   run_ = ++request_;
@@ -510,6 +512,7 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
     if (questionEnded_ < 0) questionEnded_ = now;
   } else if (stage == "stt-end") {
     if (questionEnded_ < 0) questionEnded_ = now;
+    question_ = api::memberText(api::memberValue(data, "stt_output"), "text");
     recognitionEnded_ = true;
     stopCapture(now);
     state_ = State::Processing;
@@ -536,6 +539,9 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
     api::memberValue(data, "processed_locally").asBool(local);
     confirmOnly_ = confirmsOnly(local, output);
     if (std::string id = api::memberText(output, "conversation_id"); !id.empty()) conversation_ = std::move(id);
+    // Recorded here rather than when the answer plays: an answer stopped before it plays, or
+    // confirmed by the tone instead, was still given.
+    exchange_ = {question_, said, conversation_, local, exchange_.count + 1};
   } else if (stage == "tts-end") {
     const auto output = api::memberValue(data, "tts_output");
     Answer answer{"", api::memberText(output, "mime_type"), false};

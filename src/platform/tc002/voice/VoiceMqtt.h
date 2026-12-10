@@ -36,4 +36,22 @@ class StateReport {
  private:
   std::string published_;
 };
+
+// Each question and answer while reportExchanges is on, for an automation that keeps a log. Not
+// retained: a restarted broker or a new subscriber never replays what someone asked.
+inline constexpr char kExchangeTopic[] = "state/voice/exchange";
+
+// The exchange as kExchangeTopic carries it: {"question","answer","conversation_id","local"}.
+std::string exchangeJson(const AssistSession::Exchange& exchange);
+
+// Says when to publish an exchange: once per new count, while the setting is on.
+class ExchangeReport {
+ public:
+  // Exchanges while the setting is off count as seen, so switching it on sends none from before.
+  // Offline, only the latest exchange waits: the clock keeps no backlog of what someone asked.
+  bool due(unsigned count, bool enabled, bool online);
+
+ private:
+  unsigned seen_ = 0;
+};
 }  // namespace awtrix::tc002::voice
