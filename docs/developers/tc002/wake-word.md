@@ -58,6 +58,10 @@ the file cannot be used by then, it writes that to the log and tries again every
 To ship another model, replace both files with the trainer's `model.tflite` and `custom.json` under
 these names. The bundle tools accept the two files only together.
 
+`WakeListener::useModel` hands a new model to the listener. From its next tick, the stream under way
+stops, detections not yet reported are dropped, and once the worker has drained its blocks the old
+model goes. The next stream reads the new one, without the back-off of a model that failed before.
+
 ## Sensitivity
 
 `wakeSensitivity` (`low`, `normal`, `high`, default `normal`) sets the cutoff the window uses.
@@ -177,8 +181,9 @@ three sensitivity levels on a steady probability and on the reference signal, an
 `tests/tc002/arm/` runs the same test on Cortex-A7 under qemu-arm. `test_wake_listener.cpp` covers the
 settings file, the stream states, detections, muting, the stop while Voice is busy, restarts, gaps,
 the model leaving memory while the setting is off, a level that applies at once and to a model
-loaded again, a cutoff of its own, the lost microphone and the back-off that starts over when
-listening is wanted again. `test_assist_session.cpp` covers the `wakeWord`, `wakeSensitivity` and
+loaded again, a cutoff of its own, a change of model while it listens or while it is off, the lost
+microphone and the back-off that starts over when listening is wanted again.
+`test_assist_session.cpp` covers the `wakeWord`, `wakeSensitivity` and
 `wakeCutoff` settings. `test_endpointer.cpp` covers the endpointer's decisions on exact voice patterns
 and the model on speech of the English voice pack, a pause within a sentence and room noise, also on qemu-arm. No
 test prints arena sizes or run times.

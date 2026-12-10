@@ -349,6 +349,64 @@ void aModelItCannotListenWithIsRefused(const Fixture& f) {
   writeFile(f.model, good);
 }
 
+// Another model counts from the next tick: the stream stops, the old model's unreported hits are
+// dropped, the next stream uses the new one; an unreadable model starts nothing, the next at once.
+void anotherModelTakesOver(const Fixture& f) {
+  const fs::path quiet = f.dir / "quiet.tflite";
+  fs::copy_file(f.model, quiet, fs::copy_options::overwrite_existing);
+  writeFile(f.dir / "quiet.json", R"({"probability_cutoff":0.44,"sliding_window_size":1})");
+  // The worker hears each block as it comes, and nothing asks what it heard.
+  const auto heardUnreported = [](Rig& rig) {
+    const int epoch = rig.listen();
+    for (int i = 0; i < 40; ++i) {
+      rig.now += kFrameMs;
+      rig.block();
+      rig.worker->run();
+    }
+    return epoch;
+  };
+  Firing same(f);
+  heardUnreported(same);
+  check(same.listener->tick(same.now, Listen::On).has_value(), "without a change the old model reports these blocks");
+
+  Firing rig(f);
+  const int epoch = heardUnreported(rig);
+  rig.listener->useModel(quiet.string());
+  check(!rig.listener->tick(rig.now, Listen::On), "with a change what the old model heard is dropped");
+  check(rig.last().operation == StreamControl::Stop && rig.last().epoch == epoch, "the stream under way stops");
+  rig.answer(StreamEvent::Kind::Ended);
+  rig.worker->run();
+  rig.listener->tick(rig.now, Listen::On);
+  check(rig.listen() != epoch, "a new stream starts");
+  check(rig.feed(100).empty(), "and the new model, under its cutoff in silence, hears nothing");
+  check(rig.count(StreamControl::Probe) == 2, "one stream for each model");
+
+  rig.listener->useModel((f.dir / "missing.tflite").string());
+  rig.listener->tick(rig.now, Listen::On);
+  rig.answer(StreamEvent::Kind::Ended);
+  rig.worker->run();
+  const std::size_t stopped = rig.sent.size();
+  for (int i = 0; i < 3; ++i) {
+    rig.listener->tick(rig.now, Listen::On);
+    rig.now += 1000;
+  }
+  check(rig.sent.size() == stopped, "a model it cannot read starts nothing");
+  rig.listener->useModel(f.model.string());
+  rig.listener->tick(rig.now, Listen::On);
+  rig.listen();
+  check(!rig.feed(40).empty(), "the next model starts at once, without the back-off, and hears");
+
+  Rig off((f.firesAlways(), f.model));
+  require(off.listener != nullptr, off.error);
+  off.listener->useModel((f.dir / "missing.tflite").string());
+  off.listener->tick(off.now, Listen::Off);
+  off.listener->useModel(quiet.string());
+  off.listener->tick(off.now, Listen::Off);
+  check(off.sent.empty(), "while the wake word is off a change starts nothing");
+  off.listen();
+  check(off.feed(100).empty(), "and the last model counts once it listens");
+}
+
 void theLevelApplies(const Fixture& f) {
   writeFile(f.settings, R"({"probability_cutoff":0.44,"sliding_window_size":1})");
   Rig rig(f.model);
@@ -536,6 +594,7 @@ int main(int argc, char** argv) {
   theModelLeavesMemoryWhileOff(fixture);
   openingKeepsNoModel(fixture);
   aModelItCannotListenWithIsRefused(fixture);
+  anotherModelTakesOver(fixture);
   theLevelApplies(fixture);
   aCutoffOfItsOwnApplies(fixture);
   aStopWithoutAnswerEnds(fixture);
