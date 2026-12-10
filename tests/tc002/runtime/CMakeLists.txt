@@ -7,8 +7,8 @@ add_awtrix_test(NAME tc002-audio-script SOURCES test_audio_script.cpp LIBRARIES 
 add_awtrix_test(NAME tc002-speech SOURCES test_speech.cpp ${TC002_SPEECH_SOURCES} ${TC002_SPEECH_VOICE_SOURCES}
   LIBRARIES awtrix_core awtrix_posix COMMAND "${PROJECT_SOURCE_DIR}/assets/speech/voice.atts")
 add_awtrix_test(NAME tc002-speech-source SOURCES test_speech_source.cpp ${TC002_SPEECH_SOURCES}
-  "${TC002_DIR}/audio/Tc002AudioMixer.cpp" "${TC002_DIR}/audio/Tc002AudioSources.cpp" LIBRARIES awtrix_core
-  TIMEOUT 60)
+  "${TC002_DIR}/audio/Tc002AudioMixer.cpp" "${TC002_DIR}/audio/Tc002AudioSources.cpp"
+  LIBRARIES awtrix_core awtrix_file_download TIMEOUT 60)
 add_awtrix_test(NAME tc002-speech-voice SOURCES test_speech_voice.cpp ${TC002_SPEECH_VOICE_SOURCES}
   "${TC002_SPEECH_DIR}/SpeechFrontend.cpp" LIBRARIES awtrix_core awtrix_posix COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/speech"
   TIMEOUT 120)
@@ -21,6 +21,9 @@ add_awtrix_test(NAME tc002-wake SOURCES test_wake.cpp ${TC002_WAKE_SOURCES} INCL
   vad "${PROJECT_SOURCE_DIR}/assets/tc002/vad/vad.tflite" "${CMAKE_CURRENT_SOURCE_DIR}/wake" TIMEOUT 120)
 target_compile_options(tc002-wake-test PRIVATE ${TC002_EXACT_FLOAT_OPTIONS})
 add_awtrix_test(NAME tc002-wake-listener SOURCES test_wake_listener.cpp LIBRARIES tc002_wake_listener
+  COMMAND "${PROJECT_SOURCE_DIR}/assets/tc002/wake/hey_awtrix.tflite" TIMEOUT 30)
+add_awtrix_test(NAME tc002-wake-words SOURCES test_wake_words.cpp
+  LIBRARIES tc002_wake_words tc002_wake_files awtrix_host
   COMMAND "${PROJECT_SOURCE_DIR}/assets/tc002/wake/hey_awtrix.tflite" TIMEOUT 30)
 add_awtrix_test(NAME tc002-endpointer SOURCES test_endpointer.cpp
   LIBRARIES tc002_wake tc002_wake_files tc002_speech_voice

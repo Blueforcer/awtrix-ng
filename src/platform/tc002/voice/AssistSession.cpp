@@ -1,6 +1,7 @@
 #include "VoiceErrors.h"
 #include "platform/tc002/voice/AssistSession.h"
 
+#include <algorithm>
 #include <climits>
 
 #include "core/api/JsonReader.h"
@@ -17,6 +18,16 @@ bool succeeded(const api::JsonReader& r) {
   bool success = false;
   api::memberValue(r, "success").asBool(success);
   return success;
+}
+// The settings page lists at most this many areas; a name longer than kMaxAreaNameBytes shows the id.
+constexpr std::size_t kMaxListedAreas = 100, kMaxAreaNameBytes = 200;
+// Home Assistant's error code, when it is a plain one, for the settings page.
+std::string errorCode(const api::JsonReader& r) {
+  std::string code = api::memberText(api::memberValue(r, "error"), "code");
+  const bool plain = !code.empty() && code.size() <= 40 && std::all_of(code.begin(), code.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+  });
+  return plain ? code : "failed";
 }
 }  // namespace
 const char* AssistSession::name(State state) {
@@ -53,6 +64,12 @@ void AssistSession::connecting(const Config& config, int64_t now) {
   state_ = State::Connecting;
   deadline_ = now + kConnectMs;
   supported_ = false;
+  // What lies in the chosen areas is looked up anew on this connection; the areas listed before
+  // stay on the settings page until Home Assistant lists them again.
+  areasList_ = lookup_ = 0;
+  areaEntities_.clear();
+  areaEntitiesKnown_ = false;
+  areasError_.clear();
   probeAt_ = now;
   microphone_.probe();
 }
@@ -61,6 +78,7 @@ void AssistSession::drop() {
   ports_.stopSpeaker();
   ports_.disconnect();
   state_ = State::Offline;
+  early_ = false;
 }
 void AssistSession::cancel() {
   drop();
@@ -81,8 +99,103 @@ void AssistSession::fail(const char* code, int64_t now) {
 void AssistSession::lost(int64_t now) {
   fail(errors::connectionLost, now);
 }
-bool AssistSession::begin(int64_t now) {
+bool AssistSession::begin(int64_t now, bool resume) {
   if (!ready()) return false;
+  if (!resume) conversation_.clear();
+  // A request that resumes a conversation ends quietly when nobody speaks, as a question back does.
+  followUp_ = resume;
+  followUps_ = 0;
+  lookUpAreas();
+  return startRun(now);
+}
+// With the tone for chosen areas, every request asks Home Assistant anew what lies in them: a device
+// moved since still counts right. The answer comes while the question is still spoken.
+void AssistSession::lookUpAreas() {
+  if (config_.confirm != Confirm::Areas || config_.confirmAreas.empty() || request_ > INT_MAX - 4) return;
+  lookup_ = ++request_;
+  std::string json;
+  api::JsonWriter w(json);
+  w.beginObject()
+      .member("id", lookup_)
+      .member("type", "extract_from_target")
+      .key("target")
+      .beginObject()
+      .key("area_id")
+      .beginArray();
+  for (const std::string& area : config_.confirmAreas) w.value(area);
+  w.endArray().endObject().endObject();
+  // When it cannot go out, the request that follows fails the same way.
+  send(std::move(json));
+}
+void AssistSession::areasLookedUp(const api::JsonReader& r) {
+  auto entities = api::memberValue(api::memberValue(r, "result"), "referenced_entities");
+  if (!succeeded(r) || !entities.isArray() || !entities.enterArray()) {
+    // The entities of an earlier look-up on this connection still count.
+    areasError_ = errorCode(r);
+    return;
+  }
+  std::vector<std::string> found;
+  while (entities.nextElement()) {
+    std::string id;
+    if (entities.isString() && entities.appendString(id) && !id.empty()) found.push_back(std::move(id));
+    if (!entities.skipValue()) break;
+  }
+  std::sort(found.begin(), found.end());
+  areaEntities_ = std::move(found);
+  areaEntitiesKnown_ = true;
+  areasError_.clear();
+}
+void AssistSession::areasListed(const api::JsonReader& r) {
+  auto entries = api::memberValue(r, "result");
+  if (!succeeded(r) || !entries.isArray() || !entries.enterArray()) {
+    areas_ = "[]";
+    areasError_ = errorCode(r);
+    return;
+  }
+  std::string list;
+  api::JsonWriter w(list);
+  w.beginArray();
+  std::size_t listed = 0;
+  while (listed < kMaxListedAreas && entries.nextElement()) {
+    const std::string id = api::memberText(entries, "area_id");
+    std::string name = api::memberText(entries, "name");
+    if (name.empty() || name.size() > kMaxAreaNameBytes) name = id;
+    if (!id.empty() && id.size() <= kMaxAreaIdBytes) {
+      w.beginObject().member("id", id).member("name", name).endObject();
+      ++listed;
+    }
+    if (!entries.skipValue()) break;
+  }
+  w.endArray();
+  areas_ = std::move(list);
+}
+// Whether the answer only confirms a command Home Assistant carried out itself (processed_locally),
+// on entities only, all in the chosen areas if set, so the tone may play; all else is spoken.
+bool AssistSession::confirmsOnly(bool local, const api::JsonReader& output) const {
+  if (config_.confirm == Confirm::Speech || continues_ || !local) return false;
+  const bool areas = config_.confirm == Confirm::Areas;
+  if (areas && !areaEntitiesKnown_) return false;
+  const auto response = api::memberValue(output, "response");
+  if (api::memberText(response, "response_type") != "action_done") return false;
+  const auto data = api::memberValue(response, "data");
+  auto failed = api::memberValue(data, "failed");
+  if (!failed.isArray() || !failed.enterArray() || failed.nextElement()) return false;
+  auto success = api::memberValue(data, "success");
+  if (!success.isArray() || !success.enterArray()) return false;
+  bool switched = false;
+  while (success.nextElement()) {
+    // Home Assistant names an area or a floor it was asked for next to the entities it switched there.
+    if (api::memberText(success, "type") == "entity") {
+      const std::string id = api::memberText(success, "id");
+      if (id.empty() || (areas && !std::binary_search(areaEntities_.begin(), areaEntities_.end(), id)))
+        return false;
+      switched = true;
+    }
+    if (!success.skipValue()) return false;
+  }
+  return switched;
+}
+bool AssistSession::startRun(int64_t now) {
   if (request_ > INT_MAX - 2) {
     fail(errors::connectionLost, now);
     return false;
@@ -90,6 +203,9 @@ bool AssistSession::begin(int64_t now) {
   lastError_.clear();
   handler_ = -1;
   stt_ = recognitionEnded_ = runEnded_ = playbackEnded_ = false;
+  continues_ = spoke_ = early_ = confirmOnly_ = false;
+  streamed_ = {};
+  questionEnded_ = -1;
   microphone_.cancel();
   run_ = ++request_;
   std::string json;
@@ -101,9 +217,12 @@ bool AssistSession::begin(int64_t now) {
       .member("end_stage", "tts");
   if (!config_.pipeline.empty()) w.member("pipeline", config_.pipeline);
   if (!config_.device.empty()) w.member("device_id", config_.device);
+  if (followUp_ && !conversation_.empty()) w.member("conversation_id", conversation_);
   w.key("input")
       .beginObject()
       .member("sample_rate", 16000)
+      .member("noise_suppression_level", kNoiseSuppressionLevel)
+      .member("auto_gain_dbfs", kAutoGainDbfs)
       .endObject()
       .endObject();
   state_ = State::Starting;
@@ -117,6 +236,7 @@ bool AssistSession::begin(int64_t now) {
 }
 void AssistSession::stopCapture(int64_t now) {
   if (!microphone_.capturing()) return;
+  if (questionEnded_ < 0) questionEnded_ = now;
   microphone_.stop(now);
   deadline_ = now + kCaptureEndMs;
 }
@@ -130,8 +250,31 @@ void AssistSession::endInput(int64_t now) {
     state_ = State::Processing;
   }
 }
+bool AssistSession::stop() {
+  if (state_ != State::Processing && state_ != State::Speaking) return false;
+  // Unsubscribing ends the run in Home Assistant, and what it still sends has the old id and is
+  // ignored; when the message cannot go out, the clock stops anyway and the run ends by itself.
+  if (request_ < INT_MAX) {
+    std::string json;
+    api::JsonWriter(json)
+        .beginObject()
+        .member("id", ++request_)
+        .member("type", "unsubscribe_events")
+        .member("subscription", run_)
+        .endObject();
+    send(std::move(json));
+  }
+  microphone_.cancel();
+  ports_.stopSpeaker();
+  early_ = continues_ = followUp_ = false;
+  becomeReady();
+  return true;
+}
+void AssistSession::press(int64_t now) {
+  if (!stop()) endInput(now);
+}
 bool AssistSession::audio(const StreamEvent& e, int64_t now) {
-  if (now < e.hostAtMs || now - e.hostAtMs > 250) return false;
+  if (!e.fromHistory && (now < e.hostAtMs || now - e.hostAtMs > 250)) return false;
   std::string bytes(1, static_cast<char>(handler_));
   bytes.reserve(1 + e.samples.size() * 2);
   for (int16_t sample : e.samples) {
@@ -165,6 +308,7 @@ void AssistSession::apply(MicrophoneClient::Report report, int64_t now) {
     case Report::Started:
       state_ = State::Listening;
       deadline_ = began_ + kListenMs;
+      quietUntil_ = now + kFollowUpQuietMs;
       return;
     case Report::Gap:
     case Report::Ended:
@@ -191,6 +335,18 @@ void AssistSession::becomeReady() {
   state_ = State::Ready;
   deadline_ = 0;
 }
+void AssistSession::finish(int64_t now) {
+  if (continues_ && !conversation_.empty() && followUps_ < kMaxFollowUps) {
+    // The answer asked something back: listen again in the same conversation, without the wake
+    // word, as Home Assistant's own voice satellites do.
+    ++followUps_;
+    followUp_ = true;
+    startRun(now);
+    return;
+  }
+  followUp_ = false;
+  becomeReady();
+}
 bool AssistSession::authenticate(const std::string& type, int64_t now) {
   if (state_ == State::Connecting && type == "auth_required") {
     std::string auth;
@@ -215,7 +371,21 @@ bool AssistSession::authenticate(const std::string& type, int64_t now) {
         .member("id", list_)
         .member("type", "assist_pipeline/pipeline/list")
         .endObject();
-    if (!send(std::move(query))) fail(errors::haError, now);
+    if (!send(std::move(query))) {
+      fail(errors::haError, now);
+      return true;
+    }
+    if (config_.confirm == Confirm::Areas) {
+      // The areas to choose from, for the settings page; the clock answers also without them.
+      areasList_ = ++request_;
+      std::string areas;
+      api::JsonWriter(areas)
+          .beginObject()
+          .member("id", areasList_)
+          .member("type", "config/area_registry/list")
+          .endObject();
+      send(std::move(areas));
+    }
     return true;
   }
   return false;
@@ -265,6 +435,16 @@ void AssistSession::text(std::string_view json, int64_t now) {
     pipelinesListed(r, now);
     return;
   }
+  if (type == "result" && areasList_ > 0 && id == areasList_) {
+    areasList_ = 0;
+    areasListed(r);
+    return;
+  }
+  if (type == "result" && lookup_ > 0 && id == lookup_) {
+    lookup_ = 0;
+    areasLookedUp(r);
+    return;
+  }
   if (!busy() || id != run_) return;
   if (type == "result") {
     if (!succeeded(r)) fail(errors::haError, now);
@@ -278,6 +458,13 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
   const std::string stage = api::memberText(event, "type");
   if (stage == "error") {
     const auto code = api::memberText(data, "code");
+    if (followUp_ && !spoke_ && code == "stt-no-text-recognized") {
+      // Nobody answered the question back: the conversation ends without a complaint.
+      microphone_.cancel();
+      followUp_ = false;
+      becomeReady();
+      return;
+    }
     fail(code == "stt-provider-missing" ||
                  code == "stt-provider-unsupported-metadata"
              ? errors::pipelineIncomplete
@@ -294,6 +481,20 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
       return;
     }
     handler_ = static_cast<int>(handler);
+    // Home Assistant names the conversation from the start, so an answer stopped before its end
+    // still belongs to it.
+    if (std::string id = api::memberText(data, "conversation_id"); !id.empty()) conversation_ = std::move(id);
+    // A text-to-speech that speaks while the agent writes serves the answer here from the start.
+    const auto output = api::memberValue(data, "tts_output");
+    bool streams = false;
+    api::memberValue(output, "stream_response").asBool(streams);
+    streamed_ = {};
+    if (streams && ttsTarget(config_, api::memberText(output, "url"), streamed_.target)) {
+      streamed_.mime = api::memberText(output, "mime_type");
+      streamed_.early = true;
+    } else {
+      streamed_.target.clear();
+    }
   } else if (stage == "stt-start") {
     if (handler_ < 0 || stt_) {
       fail(errors::haError, now);
@@ -303,17 +504,54 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
     began_ = now;
     deadline_ = now + kCaptureStartMs;
     microphone_.start(now);
+  } else if (stage == "stt-vad-start") {
+    spoke_ = true;
+  } else if (stage == "stt-vad-end") {
+    if (questionEnded_ < 0) questionEnded_ = now;
   } else if (stage == "stt-end") {
+    if (questionEnded_ < 0) questionEnded_ = now;
     recognitionEnded_ = true;
     stopCapture(now);
     state_ = State::Processing;
     deadline_ = now + kAnswerMs;
+  } else if (stage == "intent-progress") {
+    // Home Assistant began to speak the answer while the agent still writes it: it may play from
+    // here on, as far as the clock's setting and the answer's type allow.
+    bool speaking = false;
+    if (state_ == State::Processing && !early_ && !streamed_.target.empty() &&
+        api::memberValue(data, "tts_start_streaming").asBool(speaking) && speaking && ports_.speak(streamed_)) {
+      early_ = true;
+      deadline_ = now + kSpeakMs;
+    }
+  } else if (stage == "intent-end") {
+    const auto output = api::memberValue(data, "intent_output");
+    bool more = false;
+    api::memberValue(output, "continue_conversation").asBool(more);
+    // Home Assistant flags a question back only at the end, so any '?' continues, also in a local
+    // answer. Others end the conversation, so a television in the room does not reach the agent.
+    const auto speech = api::memberValue(api::memberValue(output, "response"), "speech");
+    const std::string said = api::memberText(api::memberValue(speech, "plain"), "speech");
+    continues_ = more || said.find('?') != std::string::npos;
+    bool local = false;
+    api::memberValue(data, "processed_locally").asBool(local);
+    confirmOnly_ = confirmsOnly(local, output);
+    if (std::string id = api::memberText(output, "conversation_id"); !id.empty()) conversation_ = std::move(id);
   } else if (stage == "tts-end") {
     const auto output = api::memberValue(data, "tts_output");
-    const std::string url = api::memberText(output, "url");
-    std::string target;
-    if (state_ == State::Speaking || !ttsTarget(config_, url, target) ||
-        !ports_.speak(target)) {
+    Answer answer{"", api::memberText(output, "mime_type"), false};
+    if (state_ == State::Speaking || !ttsTarget(config_, api::memberText(output, "url"), answer.target)) {
+      fail(errors::playbackFailed, now);
+      return;
+    }
+    if (early_ && answer.target != streamed_.target) {
+      // Not the answer that already plays: this one counts.
+      ports_.stopSpeaker();
+      early_ = playbackEnded_ = false;
+    }
+    // An early answer plays on, as it is the same one. A local command may get the tone instead of
+    // its answer, which plays when the tone cannot.
+    const bool toned = !early_ && confirmOnly_ && ports_.chime && ports_.chime();
+    if (!early_ && !toned && !ports_.speak(answer)) {
       fail(errors::playbackFailed, now);
       return;
     }
@@ -325,17 +563,17 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
       fail(errors::haError, now);
       return;
     }
-    if (playbackEnded_) becomeReady();
+    if (playbackEnded_) finish(now);
   }
 }
 void AssistSession::playbackDone(bool success, int64_t now) {
-  if (state_ != State::Speaking) return;
+  if (!answering()) return;
   if (!success) {
     fail(errors::playbackFailed, now);
     return;
   }
   playbackEnded_ = true;
-  if (runEnded_) becomeReady();
+  if (runEnded_) finish(now);
 }
 void AssistSession::tick(int64_t now) {
   if (!lastError_.empty() && now >= lastErrorUntil_) lastError_.clear();
@@ -350,6 +588,7 @@ void AssistSession::tick(int64_t now) {
     fail(state_ == State::Connecting ? errors::connectionLost : errors::timeout, now);
     return;
   }
+  if (followUp_ && state_ == State::Listening && !spoke_ && now >= quietUntil_) endInput(now);
   apply(microphone_.tick(now), now);
 }
 }  // namespace awtrix::tc002::voice

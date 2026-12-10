@@ -53,7 +53,7 @@ void Tc002KnobRouter::knob(Tc002InputDecoder::Knob knob, int64_t now, bool local
       t_.webhook.press(t_.cfg.buttonCallback, awtrix::input::kWebhookKnobName, false);
       if (t_.scripts && t_.scripts->release(t_.engine.currentAppId())) break;
       if (local && t_.gesture.up(now) == tc002::voice::KnobGesture::Action::Click) {
-        if (voiceBusy()) t_.voice->endInput(now);
+        if (voiceBusy()) t_.voice->press(now);
         else t_.quickSettings.push(now);
       }
       break;
