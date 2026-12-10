@@ -269,6 +269,16 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
         "switching that off keeps the connection and is shown");
   response = rig.call("POST", "/api/v1/voice", R"({"earlyAnswer":"off"})");
   check(sent(response) == 422 && has(response, R"("field":"earlyAnswer")"), "it takes only true or false: " + response.body);
+  check(has(rig.call("GET", "/api/v1/voice"), R"("wakeInterrupts":true)") && rig.runtime.wakeInterrupts(),
+        "the wake word stops the answer at first");
+  response = rig.call("POST", "/api/v1/voice", R"({"wakeInterrupts":false})");
+  rig.runtime.tick(1001, true);
+  check(sent(response) == 200 && rig.probes() == 1 && !has(rig.call("GET", "/api/v1/voice"), R"("state":"offline")") &&
+            has(rig.call("GET", "/api/v1/voice"), R"("wakeInterrupts":false)") && !rig.runtime.wakeInterrupts(),
+        "switching that off keeps the connection and is shown");
+  response = rig.call("POST", "/api/v1/voice", R"({"wakeInterrupts":1})");
+  check(sent(response) == 422 && has(response, R"("field":"wakeInterrupts")"),
+        "it takes only true or false too: " + response.body);
   response = rig.call("POST", "/api/v1/voice", R"({"wakeSensitivity":"loud"})");
   check(sent(response) == 422 && has(response, R"("field":"wakeSensitivity")"), "an unknown level is refused: " + response.body);
   response = rig.call("POST", "/api/v1/voice", R"({"pipeline":"p"})");
@@ -278,6 +288,22 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
   check(rig.probes() == 2, "and connects again at once");
   response = rig.call("POST", "/api/v1/voice", R"({"wakeWord":true})", false);
   check(sent(response) == 403 && has(response, "forbiddenOrigin"), "settings need X-Awtrix-Voice too");
+}
+
+// The wake word stops only an answer: while Voice connects or waits, there is none, and the knob's
+// short press changes nothing either.
+void onlyAnAnswerStops(const fs::path& root) {
+  Rig rig(root, true);
+  require(sent(rig.call("POST", "/api/v1/voice",
+                        R"({"url":"http://127.0.0.1:1","token":"secret","enabled":true,"wakeWord":true})")) == 200,
+          "Home Assistant with the wake word is chosen");
+  rig.runtime.tick(1000, true);
+  const auto state = rig.runtime.session().state();
+  check(rig.probes() == 1 && !rig.runtime.interruptible() && !rig.runtime.interrupt(1001, {}),
+        "while Voice connects there is no answer to stop");
+  rig.runtime.press(1002);
+  check(rig.runtime.session().state() == state && !rig.runtime.busy() && rig.probes() == 1,
+        "and a press of the knob leaves the connection alone");
 }
 
 }
@@ -335,6 +361,7 @@ int main() {
   offConnectsNothing(root / "off");
   statusNamesTheChosenAssistant(root / "status");
   wakeWordKeepsTheConnection(root / "post");
+  onlyAnAnswerStops(root / "stop");
   theAnswerShowsOnceItIsHeard();
   onlyAnMp3PlaysWhileItLoads();
   fs::remove_all(root);

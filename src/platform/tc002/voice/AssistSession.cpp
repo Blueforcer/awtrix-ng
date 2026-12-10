@@ -82,10 +82,11 @@ void AssistSession::fail(const char* code, int64_t now) {
 void AssistSession::lost(int64_t now) {
   fail(errors::connectionLost, now);
 }
-bool AssistSession::begin(int64_t now) {
+bool AssistSession::begin(int64_t now, bool resume) {
   if (!ready()) return false;
-  conversation_.clear();
-  followUp_ = false;
+  if (!resume) conversation_.clear();
+  // A request that resumes a conversation ends quietly when nobody speaks, as a question back does.
+  followUp_ = resume;
   followUps_ = 0;
   return startRun(now);
 }
@@ -111,7 +112,7 @@ bool AssistSession::startRun(int64_t now) {
       .member("end_stage", "tts");
   if (!config_.pipeline.empty()) w.member("pipeline", config_.pipeline);
   if (!config_.device.empty()) w.member("device_id", config_.device);
-  if (followUp_) w.member("conversation_id", conversation_);
+  if (followUp_ && !conversation_.empty()) w.member("conversation_id", conversation_);
   w.key("input")
       .beginObject()
       .member("sample_rate", 16000)
@@ -143,6 +144,29 @@ void AssistSession::endInput(int64_t now) {
     stopCapture(now);
     state_ = State::Processing;
   }
+}
+bool AssistSession::stop() {
+  if (state_ != State::Processing && state_ != State::Speaking) return false;
+  // Unsubscribing ends the run in Home Assistant, and what it still sends has the old id and is
+  // ignored; when the message cannot go out, the clock stops anyway and the run ends by itself.
+  if (request_ < INT_MAX) {
+    std::string json;
+    api::JsonWriter(json)
+        .beginObject()
+        .member("id", ++request_)
+        .member("type", "unsubscribe_events")
+        .member("subscription", run_)
+        .endObject();
+    send(std::move(json));
+  }
+  microphone_.cancel();
+  ports_.stopSpeaker();
+  early_ = continues_ = followUp_ = false;
+  becomeReady();
+  return true;
+}
+void AssistSession::press(int64_t now) {
+  if (!stop()) endInput(now);
 }
 bool AssistSession::audio(const StreamEvent& e, int64_t now) {
   if (!e.fromHistory && (now < e.hostAtMs || now - e.hostAtMs > 250)) return false;
@@ -328,6 +352,9 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
       return;
     }
     handler_ = static_cast<int>(handler);
+    // Home Assistant names the conversation from the start, so an answer stopped before its end
+    // still belongs to it.
+    if (std::string id = api::memberText(data, "conversation_id"); !id.empty()) conversation_ = std::move(id);
     // A text-to-speech that speaks while the agent writes serves the answer here from the start.
     const auto output = api::memberValue(data, "tts_output");
     bool streams = false;

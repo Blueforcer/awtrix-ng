@@ -218,6 +218,7 @@ const STR={
   vcSens:'Sensitivity',vcSensH:'High hears you more easily but starts by mistake more often.',
   vcSenslow:'Low',vcSensnormal:'Normal',vcSenshigh:'High',vcSenscustom:'Custom',
   vcCut:'Cutoff',vcCutH:'Lower hears you from further away but starts by mistake more often.',
+  vcStop:'Stop the answer with the wake word',vcStopH:'Say the wake word while it thinks or speaks, then ask something new. Switch it off if answers break off by themselves.',
   vcEarly:'Play the answer while it loads',vcEarlyH:'Speaks as soon as the start of the answer is there. Switch it off if the answer stutters.',
   vcHaBox:'Home Assistant settings',vcUrl:'Address',
   vcToken:'Token',vcTokenH:'Create one in Home Assistant: your profile › Security.',vcTokenAgain:'Paste it again for this address',vcConnect:'Connect',

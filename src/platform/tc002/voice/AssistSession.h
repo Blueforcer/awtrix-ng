@@ -43,8 +43,16 @@ class AssistSession {
   void connecting(const Config& config, int64_t now);
   void text(std::string_view json, int64_t now);
   void lost(int64_t now);
-  bool begin(int64_t now);
+  // resume continues the conversation of the last request, as a question back does: after an answer
+  // the wake word stopped.
+  bool begin(int64_t now, bool resume = false);
   void endInput(int64_t now);
+  // Stops the answer while Home Assistant thinks or speaks: the request ends without an error and
+  // the connection stays. false at any other time.
+  bool stop();
+  // The knob's short press: it ends the question while the clock listens and stops the answer while
+  // Home Assistant thinks or speaks.
+  void press(int64_t now);
   void cancel();
   void receive(const StreamEvent& event, int64_t now);
   void tick(int64_t now);
@@ -72,7 +80,7 @@ class AssistSession {
   static constexpr int64_t kConnectMs = 10000, kStartMs = 5000, kRetryMs = 5000, kCaptureStartMs = 1500,
                            kCaptureEndMs = 1500, kListenMs = 60000, kAnswerMs = 30000, kSpeakMs = 60000;
   // A question in the answer brings a new recording in the same conversation, at most
-  // kMaxFollowUps in a row; it ends after kFollowUpQuietMs of silence.
+  // kMaxFollowUps in a row; it and a resumed request end after kFollowUpQuietMs of silence.
   static constexpr int64_t kFollowUpQuietMs = 5000;
   static constexpr int kMaxFollowUps = 10;
   // Home Assistant's processing of the raw microphone: noise suppression 0 (off) to 4 and automatic

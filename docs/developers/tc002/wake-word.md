@@ -107,7 +107,8 @@ the window's threshold: the window, the warm-up and the cooloff go on. A model l
 - The listener streams while the wake word is on and the assistant is there
   (`AssistantRouter::listening`, reported as `wakeListening`):
   - With `off` as the assistant: never.
-  - With Home Assistant as the assistant: while Voice is connected and idle.
+  - With Home Assistant as the assistant: while Voice is connected and idle, and with
+    `wakeInterrupts` on (the default) also while Voice handles a request.
   - With an app: while that app is installed with `@needs voice`, switched on and neither a module
     nor headless.
 
@@ -115,18 +116,27 @@ the window's threshold: the window, the warm-up and the cooloff go on. A model l
   [microphone hub](microphone.md#microphone-hub), which shares the stream with Voice and the voice
   module. Its epochs and sample positions are its own.
 - It reports a detection only while the assistant could start, the same check as for the knob's
-  hold. Otherwise it is muted: while a script records or plays, while a trigger waits for its app,
-  while the app has a transfer or result of the [voice module](voice-module.md) outstanding, and with
-  an app as the assistant while the clock speaks. A muted listener keeps its stream and its detector running, so "Hey AWTRIX" right after an answer
+  hold, or while Home Assistant's answer may be stopped (`AssistantRouter::interruptible`: Voice is
+  `Processing` or `Speaking` with `wakeInterrupts` on, and no script records or plays). Otherwise it
+  is muted: while a script records or plays, while a trigger waits for its app, while the app has a
+  transfer or result of the [voice module](voice-module.md) outstanding, with Home Assistant while a
+  request starts, listens or shows its error, and with an app as the assistant while the clock speaks. A muted listener keeps its stream and its detector running, so "Hey AWTRIX" right after an answer
   needs no new stream and no warm-up. A detection in audio that arrived while it was muted is
   dropped, and its cool-off still runs, so the clock's own voice does not start the assistant.
 - A detection starts the assistant the Voice settings name, as the knob's 500 ms hold does
-  (`AssistantRouter::start`). For Home Assistant, Voice's overlay appears at once. Voice is then busy, so
-  the listener stops its stream, and the hub keeps the stream open until Voice's capture joins it.
+  (`AssistantRouter::start`). For Home Assistant, Voice's overlay appears at once. Voice is then busy.
+  With `wakeInterrupts` off the listener stops its stream, and the hub keeps the stream open until
+  Voice's capture joins it. With it on the listener keeps its stream, muted until Home Assistant
+  thinks or speaks.
   For an app, the detection's position in the stream (`markOf`) becomes the start of the app's
   recording, and the hub keeps the stream and its last second while the app opens
   ([A trigger](voice-module.md#a-trigger)). Listening resumes when Voice is done, and reports resume
   once the app holds nothing.
+- A detection while Home Assistant thinks or speaks stops the answer and starts a new request from
+  the detection's mark in the same conversation (`Voice::interrupt`, see
+  [Home Assistant voice](ha-voice.md#operation)). The answer plays next to the microphone and
+  nothing cancels its echo, so an answer that sounds like the wake word can stop itself.
+  `wakeInterrupts: false` keeps the listener away from requests.
 - A detection that arrives after listening stopped being wanted is dropped.
 - It sends a keepalive every 150 ms through its `MicrophoneClient`
   ([microphone hub](microphone.md#microphone-hub)). The hub ends the listener's stream when

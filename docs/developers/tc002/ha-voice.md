@@ -59,8 +59,13 @@ MQTT and the API open the app instead ([A trigger](voice-module.md#a-trigger)).
 - Home Assistant's voice activity detection ends the input: the run request sends no `no_vad`, and
   every stock speech-to-text provider sets `requires_external_vad`, so the pipeline's
   `VoiceCommandSegmenter` stops after 0.7 s of silence following speech, and after 15 s in any
-  case. The microphone then stops and the request completes. A short press while Voice is busy ends
-  the input at once (`endInput`), or cancels a request whose `stt-start` has not arrived.
+  case. The microphone then stops and the request completes. A short press while Voice is busy
+  (`VoiceRuntime::press`) ends the input at once while the clock listens (`endInput`), or cancels a
+  request whose `stt-start` has not arrived. While Home Assistant thinks or speaks, it stops the
+  answer (`AssistSession::stop`): the session sends `unsubscribe_events` for the run's subscription,
+  and Home Assistant cancels the run. The session stops the microphone and the speaker and is `Ready`
+  again, without an error and without a follow-up. What the cancelled run still sends carries the old
+  id and is ignored. MQTT goes to `idle`, and the overlay ends as after any answer.
 - After the answer the clock records again in the same conversation (`conversation_id`), without the
   wake word, when `intent-end` reports `continue_conversation`, or when the spoken answer has a
   question mark anywhere. Home Assistant sets `continue_conversation` only for an answer that ends
@@ -70,6 +75,13 @@ MQTT and the API open the app instead ([A trigger](voice-module.md#a-trigger)).
   does a command Home Assistant handled itself ("light off").
   The new recording stops after 5 s if nobody speaks (`kFollowUpQuietMs`); after 10 replies in a row
   (`kMaxFollowUps`) the clock waits for the knob or the wake word again.
+- With `wakeWord` and `wakeInterrupts` on, the wake word heard while Home Assistant thinks or speaks
+  stops the answer as the knob does (`VoiceRuntime::interrupt`) and starts a new request from the
+  word's mark, as any wake word start, once the speaker is quiet. The voice channel stays claimed
+  between the two, and MQTT goes from `processing` or `responding` straight to `listening`. The new
+  request resumes the conversation: the session keeps the `conversation_id` of `run-start`, so an
+  answer stopped before `intent-end` still names it, and like a follow-up it ends quietly after
+  `kFollowUpQuietMs` when nobody speaks.
 - Turning the knob during an interaction changes neither brightness nor volume. Turning a pressed
   knob before activation cancels the pending hold.
 - A long press is consumed: its release never becomes a click. Another request needs a fresh press.
@@ -182,8 +194,9 @@ request keeps it. It goes with the next `begin`, after
 `AssistSession::kLastErrorMs` (five minutes) or with `cancel`. The web UI has a label and a fix for
 every code. `POST /api/v1/voice` saves the supplied
 fields (`assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`,
-`wakeCutoff`, `earlyAnswer`) and reconnects, unless only `wakeWord`, `wakeSensitivity`, `wakeCutoff` or
-`earlyAnswer` changed: that leaves the connection and a running request alone.
+`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`) and reconnects, unless only `wakeWord`,
+`wakeSensitivity`, `wakeCutoff`, `wakeInterrupts` or `earlyAnswer` changed: that leaves the
+connection and a running request alone.
 
 `assistant` names who answers the knob, the wake word, MQTT and the API: `off` (the default), `ha` or
 `app:<name>`. It is the only stored state. `enabled` is not written to the file. Reading, it is true for
@@ -233,7 +246,9 @@ is reused by its replacement. `test_voice_on_hub.cpp` runs a session on the micr
 fake daemon: joining a stream that a second consumer keeps, the end of a capture, cancelling,
 starting while the hub stops its stream, and an upstream failure that ends both consumers.
 `test_assist_session.cpp` also covers the `assistant` setting, `enabled` in both directions, every
-older file shape and which reason a failure leaves, for how long. `webui/test/voice-card.test.js` checks the setup from scratch, every state, the assistant choice and that every error code the firmware reports has a label and a fix in the
+older file shape and which reason a failure leaves, for how long, and an answer stopped by the knob or
+the wake word: the `unsubscribe_events`, the ignored rest of the run and the resumed conversation.
+`test_assistant_router.cpp` checks when the wake word stays through a request and stops the answer. `webui/test/voice-card.test.js` checks the setup from scratch, every state, the assistant choice and that every error code the firmware reports has a label and a fix in the
 web UI.
 
 Changes to the stream require [hardware qualification](audio-gate.md#qualification-before-changing-the-stream-path). An end-to-end check

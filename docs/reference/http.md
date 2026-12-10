@@ -3391,6 +3391,7 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 | `config.wakeWord` | boolean | saying the wake word starts the assistant |
 | `config.wakeSensitivity` | string | how easily the clock hears the wake word: `low`, `normal` or `high` |
 | `config.wakeCutoff` | number or `null` | how sure the clock must be that it heard the wake word, `0.3` to `0.99`. It replaces `config.wakeSensitivity` while set. `null` when not set |
+| `config.wakeInterrupts` | boolean | with the wake word on, saying it while Home Assistant thinks or speaks stops the answer and starts a new request. `true` by default |
 | `config.earlyAnswer` | boolean | the clock plays an MP3 answer while it still loads it. `true` by default |
 | `config.url` | string | the Home Assistant address, `""` when none is set |
 | `config.pipeline` | string | the chosen Assist pipeline ID, `""` for Home Assistant's default |
@@ -3402,7 +3403,7 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 | `wakeWordAvailable` | boolean | the clock can hear a wake word. When `false`, `config.wakeWord` does nothing |
 | `wakeWordName` | string | the word the clock listens for: `Hey Awtrix`, or the name of [your own word](#get-apiv1voicewake-word). `""` when `wakeWordAvailable` is `false` |
 | `wakeWordUploaded` | boolean | `true`: your own word counts. `false`: the release's "Hey AWTRIX" |
-| `wakeListening` | boolean | the clock listens for its wake word right now. `false` while the wake word is off, the assistant is off, Home Assistant is not connected, the app cannot answer or the wake word has lost the microphone |
+| `wakeListening` | boolean | the clock listens for its wake word right now. `false` while the wake word is off, the assistant is off, Home Assistant is not connected, the app cannot answer or the wake word has lost the microphone. With `config.wakeInterrupts` off, also while Home Assistant handles a request |
 | `assistantApps` | array | the names of the installed apps that can be the assistant: scripts that name `voice` in their [`@needs`](../guides/scripting/sharing.md#what-your-script-asks-of-the-clock) and have an `on_assistant` method, but no modules and no headless scripts. Apps switched off on the **Apps** tab are listed too |
 | `pipelines` | array | the voice assistants of Home Assistant (its Assist pipelines) once connected. `[]` before |
 
@@ -3414,9 +3415,9 @@ curl http://<awtrix-ip>/api/v1/voice
 
 Changes the voice assistant settings.
 
-**Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `earlyAnswer`,
-`url`, `pipeline`, `device`, `token`, or `"clearToken": true` to delete the token. Fields you leave out keep
-their value.
+**Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`,
+`earlyAnswer`, `url`, `pipeline`, `device`, `token`, or `"clearToken": true` to delete the token. Fields you
+leave out keep their value.
 
 * `assistant` is `off` (the default), `ha` or `app:<name>`. The name follows the rules for app names:
   1 to 32 letters, digits, `_` or `-`, and not `active`, `next`, `previous` or `order`. With an app, the
@@ -3435,6 +3436,10 @@ their value.
 * `wakeCutoff` is a number from `0.3` to `0.99`: how sure the clock must be that it heard the wake word.
   While it is set, it replaces `wakeSensitivity`. A lower value hears you from further away and starts
   by mistake more often. `null` removes it, and `wakeSensitivity` counts again. A change counts at once.
+* `wakeInterrupts` is `true` (the default) or `false`. With `true` and the wake word on, saying the wake
+  word while Home Assistant thinks or speaks stops the answer, and the clock listens for a new question in
+  the same conversation. With `false`, the clock does not listen for the wake word while Home Assistant
+  handles a request. A change counts at once.
 * `earlyAnswer` is `true` (the default) or `false`. With `true`, an MP3 answer starts once its beginning
   has arrived, and the rest loads while it plays. With `false`, the clock loads the whole answer first.
   A change counts from the next answer.
@@ -3452,7 +3457,7 @@ other web pages and scripts from changing these settings. The scripts on the clo
 | Status | Condition |
 |---|---|
 | 403 | `forbiddenOrigin`: not sent from the device's own web UI |
-| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff` or `earlyAnswer` |
+| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts` or `earlyAnswer` |
 | 500 | `internalError`: the settings could not be saved |
 
 ```bash

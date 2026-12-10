@@ -107,7 +107,8 @@ it can start before the agent has finished writing. If the answer stutters, swit
 MP3 answers. Others always load in full first.
 
 Home Assistant listens for about 15 seconds at most. To finish sooner, press the knob briefly. A
-short press before the house opens its mouth cancels the request.
+short press before the house opens its mouth cancels the request. While Home Assistant works on the
+answer or speaks it, a short press stops it, and the clock does not listen again.
 
 Turning the knob still opens the bars for brightness and volume, and a short press switches
 between them while the bars are shown, as described in
@@ -126,9 +127,16 @@ every call, and it can start by mistake now and then.
 
 The wake word works while **Status** shows *Ready*. With an app as the assistant, it opens the
 app instead and works while the app is installed and switched on. The clock does not react to it
-while it answers or handles another request. If nothing appears, say "Hey AWTRIX" again, a little
-closer to the clock. When the clock cannot listen right now, **Wake word** says *Waits until the
-assistant is ready*, and **Status** says why.
+while it answers or handles another request, except to stop an answer of Home Assistant, as described
+below. If nothing appears, say "Hey AWTRIX" again, a little closer to the clock. When the clock cannot
+listen right now, **Wake word** says *Waits until the assistant is ready*, and **Status** says why.
+
+With Home Assistant as the assistant, the wake word also stops an answer. Say it while Home Assistant
+works on the answer or speaks it: the answer stops, the clock listens again, and you can ask something new.
+Home Assistant knows what was said before, as with a question back. If you say nothing after the word,
+the clock stops listening after five seconds. The clock hears its own voice too, so an answer that sounds like
+the wake word may stop by itself. Then switch off **Stop the answer with the wake word** under
+**System → Voice assistant**. The switch appears while the wake word is on.
 
 **Sensitivity** appears while the wake word is on and sets how easily the clock hears the word. It is
 saved at once. **Low** starts by
@@ -381,13 +389,14 @@ shows the reason behind *Last try*:
 
 The clock records only from the start of a request until Home Assistant hears you finish, you press
 the knob, or a minute has passed. After the wake word, the request starts where the clock heard the
-word. After an answer with a question in it, the clock
+word. After an answer with a question in it, or when the wake word stopped an answer, the clock
 records again until you finish, or for five seconds if you say nothing. The recording goes straight to your Home Assistant, and is not
 stored on the clock. With **Assistant** on **Off**, the microphone is not used for the assistant at
 all.
 
 With **Wake word** on, the microphone listens all the time while the assistant is ready, and while
-an app answers. The clock itself listens for its wake word. While it listens, it keeps at most the
+an app answers. With **Stop the answer with the wake word** on, it also listens while Home Assistant
+handles a request. The clock itself listens for its wake word. While it listens, it keeps at most the
 last second of sound in memory and stores nothing. Only the request after the wake word goes to
 Home Assistant.
 

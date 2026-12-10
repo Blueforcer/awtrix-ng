@@ -664,7 +664,8 @@ which word the clock listens for and takes [your own](../guides/voice.md#your-ow
 **Sensitivity** sets how easily the clock hears it. **Custom** adds a **Cutoff** field for a finer value. For Home Assistant,
 enter the address and an access token under **Home Assistant settings** and press **Connect**. With
 the clock connected, you also find **HA assistant** and **Room device** there. With Home Assistant,
-**Play the answer while it loads** starts the answer before all of it has arrived. See
+**Stop the answer with the wake word** lets the wake word stop an answer and ask anew, and **Play the
+answer while it loads** starts the answer before all of it has arrived. See
 [Voice assistant](../guides/voice.md).
 
 ### iPhone

@@ -120,6 +120,8 @@ function voiceSection(page){
     else toast(t('vcfwakeCutoff'),false);
   });
   const sensRow=actionRow(t('vcSens'),t('vcSensH'),[sens]),cutRow=actionRow(t('vcCut'),t('vcCutH'),[cut]);
+  const stop=mkSwitch(true,()=>store({wakeInterrupts:stop.input.checked}));
+  const stopRow=actionRow(t('vcStop'),t('vcStopH'),[stop.node]);
   const early=mkSwitch(true,()=>store({earlyAnswer:early.input.checked}));
   const earlyRow=actionRow(t('vcEarly'),t('vcEarlyH'),[early.node]);
   const url=el('input',{type:'text',inputmode:'url',autocomplete:'off',spellcheck:'false',placeholder:'http://homeassistant.local:8123','aria-label':t('vcUrl')});
@@ -199,6 +201,8 @@ function voiceSection(page){
     }
     show([sensRow],hears&&c.wakeWord);
     show([cutRow],hears&&c.wakeWord&&sens.value==='custom');
+    stop.input.checked=c.wakeInterrupts!==false;
+    show([stopRow],ha&&hears&&c.wakeWord);
     early.input.checked=c.earlyAnswer!==false;
     show([earlyRow],ha&&setUp);
     show([box],ha);
@@ -240,7 +244,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,earlyRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

@@ -184,6 +184,44 @@ void earlyAnswerSetting() {
   ::rmdir(folder);
 }
 
+// Whether the wake word stops Home Assistant's answer: on unless switched off, kept across a restart,
+// and no reason to connect again.
+void wakeInterruptsSetting() {
+  char folder[] = "/tmp/voice-interrupts-XXXXXX";
+  check(::mkdtemp(folder) != nullptr, "a private folder");
+  const std::string path = std::string(folder) + "/voice.json";
+  {
+    ConfigStore store(folder);
+    ConfigStore::Rejection rejection;
+    check(store.load() && store.get().wakeInterrupts &&
+              store.publicJson().find(R"("wakeInterrupts":true)") != std::string::npos,
+          "on a fresh clock the wake word stops the answer, and the settings say so");
+    check(store.update(R"({"wakeInterrupts":false})", rejection) && !store.get().wakeInterrupts &&
+              store.publicJson().find(R"("wakeInterrupts":false)") != std::string::npos,
+          "switched off and shown");
+    for (const char* bad : {R"({"wakeInterrupts":"no"})", R"({"wakeInterrupts":0})", R"({"wakeInterrupts":null})"}) {
+      rejection = {};
+      check(!store.update(bad, rejection) && rejection.field == "wakeInterrupts" && !store.get().wakeInterrupts,
+            std::string("refused: ") + bad);
+    }
+    check(store.update(R"({"wakeWord":true})", rejection) && !store.get().wakeInterrupts,
+          "a request without it keeps it");
+    Config on = store.get();
+    on.wakeInterrupts = true;
+    check(onlyWakeChanged(store.get(), on), "it is no connection setting");
+  }
+  {
+    ConfigStore saved(folder);
+    check(saved.load() && !saved.get().wakeInterrupts, "it stays off after a restart");
+  }
+  std::ofstream(path, std::ios::trunc) << R"({"enabled":true,"url":"http://ha:8123","token":"t"})";
+  ::chmod(path.c_str(), 0600);
+  ConfigStore older(folder);
+  check(older.load() && older.get().wakeInterrupts, "a file from before the setting lets the wake word stop the answer");
+  check(older.erase(), "erase");
+  ::rmdir(folder);
+}
+
 void savedFilesKeepTheirMeaning() {
   struct Shape {
     const char* file;
@@ -643,6 +681,132 @@ void anEarlyAnswerStopsLikeAnyOther() {
   }
 }
 
+// The knob's short press: it ends the question while the clock listens, and stops the answer while
+// Home Assistant thinks or speaks, without a complaint and without dropping the connection.
+void aPressStopsTheAnswer() {
+  const std::string unsubscribe = R"({"id":3,"type":"unsubscribe_events","subscription":2})";
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.press(300);
+    check(r.session.ready() && r.session.error().empty() && r.session.lastError().empty() && !r.disconnected,
+          "a press while Home Assistant thinks ends the request without a complaint, and the connection stays");
+    check(r.sent.back().first == unsubscribe && !r.sent.back().second,
+          "Home Assistant is told to end the run: " + r.sent.back().first);
+    check(r.stops == 1 && r.session.shownState() == AssistSession::State::Ready,
+          "nothing may play any more, and the clock reports it is idle");
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 301);
+    r.session.text(runEvent(2, "intent-end", kAgentSaid), 302);
+    r.session.text(runEvent(2, "tts-end", kSameAnswer), 303);
+    r.session.text(runEvent(2, "run-end"), 304);
+    r.session.text(R"({"id":3,"type":"result","success":true,"result":null})", 305);
+    check(r.spoken.empty() && r.session.ready() && r.session.lastError().empty(),
+          "whatever Home Assistant still sends for that run plays nothing");
+    check(r.session.begin(400) && r.sent.back().first.find(R"("id":4)") != std::string::npos &&
+              r.sent.back().first.find("conversation_id") == std::string::npos,
+          "the next request starts a new conversation: " + r.sent.back().first);
+  }
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    check(r.session.answering(), "the answer plays while Home Assistant still processes");
+    r.session.press(300);
+    check(r.session.ready() && !r.session.answering() && r.stops == 1 && r.sent.back().first == unsubscribe,
+          "a press while the answer plays early stops it");
+  }
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-end", kAgentSaid), 200);
+    r.session.text(runEvent(2, "tts-end", kSameAnswer), 201);
+    check(r.session.state() == AssistSession::State::Speaking, "the answer plays");
+    r.session.press(300);
+    check(r.session.ready() && r.stops == 1 && r.sent.back().first == unsubscribe && !r.disconnected,
+          "a press after tts-end stops it too");
+    r.session.playbackDone(true, 301);
+    check(r.session.ready() && r.sent.back().first == unsubscribe,
+          "and the clock does not listen again, though the answer asked something");
+  }
+  {
+    Rig r;
+    r.begin();
+    r.stt();
+    const auto sent = r.sent.size();
+    r.session.press(150);
+    check(r.session.state() == AssistSession::State::Processing &&
+              r.controls.back().operation == StreamControl::Stop && r.sent.size() == sent,
+          "a press while the clock listens ends the question, as before");
+    r.session.press(160);
+    check(r.session.ready() && r.sent.back().first == unsubscribe, "a second press stops the request");
+    r.session.receive({2, StreamEvent::Kind::Ended, 0, 0, 170, false, {}, {}}, 170);
+    check(r.session.ready() && r.sent.back().first == unsubscribe, "and the end of the recording goes nowhere");
+  }
+  {
+    Rig r;
+    r.session.press(100);
+    check(r.session.ready() && r.sent.size() == 2 && !r.disconnected, "a press with nothing to stop does nothing");
+    check(!r.session.stop(), "and there is nothing to stop");
+  }
+}
+
+// The wake word stops the answer and asks anew, in the same conversation. When only the word was
+// said, the new request ends quietly, as a question back does.
+void aStoppedAnswerResumesTheConversation() {
+  {
+    Rig r;
+    r.begin();
+    r.session.text(runEvent(2, "run-start", R"({"conversation_id":"c7","runner_data":{"stt_binary_handler_id":7}})"),
+                   110);
+    r.session.text(runEvent(2, "stt-start"), 111);
+    r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Started, 0, 0, 112, false, {}, {}}, 112);
+    check(!r.session.stop(), "while the clock listens there is no answer to stop");
+    r.session.endInput(120);
+    check(r.session.stop() && r.session.ready(), "the answer stops while Home Assistant thinks");
+    check(r.session.begin(200, true), "a new request");
+    const std::string run = r.sent.back().first;
+    check(run.find(R"("id":4)") != std::string::npos && run.find(R"("conversation_id":"c7")") != std::string::npos,
+          "continues the conversation Home Assistant named at the start: " + run);
+    r.session.text(runEvent(4, "run-start", R"({"conversation_id":"c7","runner_data":{"stt_binary_handler_id":7}})"),
+                   210);
+    r.session.text(runEvent(4, "stt-start"), 211);
+    const int epoch = r.session.captureEpoch();
+    r.session.receive({epoch, StreamEvent::Kind::Started, 0, 0, 212, false, {}, {}}, 212);
+    r.session.tick(212 + 4999);
+    check(r.session.state() == AssistSession::State::Listening, "it listens for five seconds of silence");
+    r.session.tick(212 + 5000);
+    r.session.receive({epoch, StreamEvent::Kind::Ended, 0, 0, 5220, false, {}, {}}, 5220);
+    check(r.sent.back().second && r.sent.back().first == std::string(1, 7),
+          "then Home Assistant gets the end of the audio");
+    r.session.text(runEvent(4, "error", R"({"code":"stt-no-text-recognized"})"), 5230);
+    check(r.session.ready() && r.session.error().empty() && r.session.lastError().empty() && !r.disconnected,
+          "the wake word alone ends without a complaint");
+    check(r.session.begin(5300) && r.sent.back().first.find("conversation_id") == std::string::npos,
+          "the next request starts a new conversation");
+  }
+  {
+    Rig r;
+    r.begin();
+    answer(r, 2, 110, true);
+    agentAnswerBegins(r, 3, 200);
+    r.session.text(runEvent(3, "intent-progress", kStreaming), 300);
+    check(r.session.stop() && r.session.begin(400, true) &&
+              r.sent.back().first.find(R"("conversation_id":"c1")") != std::string::npos,
+          "an answer to a question back keeps the conversation the clock already knows: " + r.sent.back().first);
+  }
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    check(r.session.stop() && r.session.begin(200, true) &&
+              r.sent.back().first.find("conversation_id") == std::string::npos,
+          "without a conversation named by Home Assistant the new request starts one");
+  }
+}
+
 int main() {
   {
     int64_t local = 0;
@@ -749,6 +913,7 @@ int main() {
   assistantSetting();
   wakeCutoffSetting();
   earlyAnswerSetting();
+  wakeInterruptsSetting();
   savedFilesKeepTheirMeaning();
   enabledFollowsTheAssistant();
   aBlockingReasonOutlivesTheRetry();
@@ -758,6 +923,8 @@ int main() {
   asksBackAtMostTenTimes();
   anAgentQuestionKeepsTheConversation();
   aLocalAnswerWithAQuestionListensAgain();
+  aPressStopsTheAnswer();
+  aStoppedAnswerResumesTheConversation();
   asksHomeAssistantToCleanTheAudio();
   sendsWhatTheHubHeldBack();
   anEarlyAnswerPlaysOnce();

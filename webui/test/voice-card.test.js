@@ -39,7 +39,7 @@ function voiceMock(window, vc) {
     if (body.clearToken) next.tokenSet = false;
     if (body.token) next.tokenSet = true;
     if (vc.reject) return new Response(JSON.stringify({ error: { code: 'validationFailed', field: vc.reject, message: 'invalid value' } }), { status: 422 });
-    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'earlyAnswer', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
+    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'wakeInterrupts', 'earlyAnswer', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
     return new Response('{"ok":true}');
   };
   return log;
@@ -47,7 +47,7 @@ function voiceMock(window, vc) {
 
 function state(overrides = {}) {
   return { state: 'offline', error: '', lastError: '', pipelines: [], wakeWordAvailable: true, wakeListening: false, assistantApps: [], ...overrides,
-    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, earlyAnswer: true, url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
+    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, wakeInterrupts: true, earlyAnswer: true, url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
 }
 
 const ready = (overrides = {}) => state({ state: 'ready', pipelines: PIPES, ...overrides, config: { ...HA, ...overrides.config } });
@@ -68,6 +68,7 @@ async function open(voice, vc) {
   const status = sec && sec.querySelector('.badge');
   const wake = sec && sec.querySelector('input[type=checkbox]');
   const early = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcEarly')))?.querySelector('input[type=checkbox]');
+  const stop = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcStop')))?.querySelector('input[type=checkbox]');
   const wordIn = sec && sec.querySelector('input[type=file]'), wordRow = wordIn && wordIn.closest('.frow');
   return { window, log, vc, sec, tr, shown, status,
     posts: () => log.filter(l => l.method === 'POST' && !l.word),
@@ -77,6 +78,7 @@ async function open(voice, vc) {
     dev: sec && sec.querySelector('input[placeholder="' + tr('vcDevP') + '"]'),
     wake, wakeHint: wake && wake.closest('.frow').querySelector('.help'),
     early, earlyHint: early && early.closest('.frow').querySelector('.help'),
+    stop, stopHint: stop && stop.closest('.frow').querySelector('.help'),
     wordIn, word: wordRow && wordRow.querySelector('.badge'), wordHint: wordRow && wordRow.querySelector('.help'),
     wordBack: wordRow && [...wordRow.querySelectorAll('button')].find(b => b.textContent === tr('svBuiltin')),
     assist: selects[0], sens: selects[1], pipe: selects[2], cut: sec && sec.querySelector('input[type=number]'),
@@ -144,7 +146,7 @@ async function homeAssistantFromScratch() {
     assert.equal(c.status.textContent, c.tr('vcUnset'), 'a new setup says so, not that a connection failed');
     assert.equal(c.hint.textContent, c.tr('vcUnsetH'), 'and what comes next');
     assert.equal(c.box.open, true, 'the fields are open');
-    for (const node of [c.pipe, c.dev, c.clear, c.wake, c.sens]) assert.equal(c.shown(node), false, 'and nothing else asks for attention');
+    for (const node of [c.pipe, c.dev, c.clear, c.wake, c.sens, c.stop]) assert.equal(c.shown(node), false, 'and nothing else asks for attention');
     assert.equal(c.connect.disabled, true, 'nothing to connect with yet');
 
     await type(c, c.url, 'http://ha.local:8123');
@@ -348,6 +350,48 @@ async function earlyAnswer() {
 
   await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
     assert.equal(c.shown(c.early), false, 'nor when an app answers');
+  });
+}
+
+// Whether the wake word stops the answer: on by default, one switch that saves at once, only where
+// Home Assistant answers and the wake word is on.
+async function wakeInterrupts() {
+  await card(ready({ wakeListening: true, config: { wakeWord: true } }), async c => {
+    assert.ok(c.stop, 'the switch is there');
+    assert.notEqual(c.tr('vcStop'), 'vcStop', 'it has a name');
+    assert.equal(c.stopHint.textContent, c.tr('vcStopH'), 'and says when to switch it off');
+    assert.equal(c.shown(c.stop), true, 'with Home Assistant and the wake word on');
+    assert.equal(c.stop.checked, true, 'on by default');
+    c.stop.checked = false;
+    c.stop.dispatchEvent(new c.window.Event('change'));
+    await flush(80);
+    assert.deepEqual(c.posts().map(p => p.body), [{ wakeInterrupts: false }], 'the switch saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.stop.checked, false, 'and shows what the device has');
+    assert.equal(c.wake.checked, true, 'the wake word stays on');
+    assert.equal(c.early.checked, true, 'and so does the answer while it loads');
+  });
+
+  await card(ready({ wakeListening: true, config: { wakeWord: true, wakeInterrupts: false } }), async c => {
+    assert.equal(c.stop.checked, false, 'off as the device has it');
+  });
+
+  await card(ready(), async c => {
+    assert.equal(c.shown(c.stop), false, 'not while the wake word is off');
+    await toggle(c, true);
+    assert.equal(c.shown(c.stop), true, 'it shows once the wake word is on');
+  });
+
+  await card(ready({ wakeWordAvailable: false, config: { wakeWord: true } }), async c => {
+    assert.equal(c.shown(c.stop), false, 'nor without a wake word on the clock');
+  });
+
+  await card(state({ config: { wakeWord: true } }), async c => {
+    assert.equal(c.shown(c.stop), false, 'nor before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', wakeListening: true, assistantApps: ['Chat'], config: { wakeWord: true, assistant: 'app:Chat' } }), async c => {
+    assert.equal(c.shown(c.stop), false, 'nor when an app answers');
   });
 }
 
@@ -661,6 +705,7 @@ async function reasons() {
   await states();
   await wakeWord();
   await earlyAnswer();
+  await wakeInterrupts();
   await ownWord();
   await customCutoff();
   await saving();

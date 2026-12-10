@@ -18,6 +18,9 @@ class VoiceRuntime : public AssistantRouter::Voice {
   void tick(int64_t now, bool allowed);
   bool begin(int64_t now, MicrophoneMark from) override;
   void endInput(int64_t now);
+  // The knob's short press while Voice is busy: it cancels a request still waiting to start, ends
+  // the question while the clock listens, and stops the answer while it is prepared or spoken.
+  void press(int64_t now);
   void receive(const StreamEvent& event, int64_t now);
   void cancel();
   bool eraseConfig() {
@@ -32,6 +35,12 @@ class VoiceRuntime : public AssistantRouter::Voice {
     return homeAssistant() && !pendingStart_ && !errorFeedback_ && session_.ready();
   }
   bool wakeWord() const override { return config_.get().wakeWord; }
+  bool wakeInterrupts() const override { return config_.get().wakeInterrupts; }
+  // Home Assistant thinks or speaks, and the wake word may stop it.
+  bool interruptible() const override;
+  // Stops the answer and begins a new request in the same conversation, from where the wake word was
+  // heard.
+  bool interrupt(int64_t now, MicrophoneMark from) override;
   wake::WakeSensitivity wakeSensitivity() const override { return config_.get().wakeSensitivity; }
   std::optional<float> wakeCutoff() const override {
     const std::optional<double>& cutoff = config_.get().wakeCutoff;
@@ -83,6 +92,8 @@ class VoiceRuntime : public AssistantRouter::Voice {
   int64_t feedbackUntil_ = 0;
   bool errorFeedback_ = false;
   bool loaded_ = false, playing_ = false, pendingStart_ = false;
+  // The pending start resumes the conversation of the answer the wake word stopped.
+  bool resume_ = false;
   // The answer plays while it loads.
   bool loading_ = false;
   // The answer of this turn was heard; when its download began (-1: none yet); whether the setting

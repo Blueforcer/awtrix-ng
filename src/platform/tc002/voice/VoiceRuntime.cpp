@@ -79,7 +79,7 @@ bool VoiceRuntime::speak(const AssistSession::Answer& answer) {
 }
 void VoiceRuntime::cancel() {
   errorFeedback_ = false;
-  pendingStart_ = false;
+  pendingStart_ = resume_ = false;
   session_.cancel();
   voiceChannel_.reset();
 }
@@ -105,10 +105,31 @@ bool VoiceRuntime::begin(int64_t now, MicrophoneMark from) {
 }
 void VoiceRuntime::endInput(int64_t now) {
   if (pendingStart_) {
-    pendingStart_ = false;
+    pendingStart_ = resume_ = false;
     voiceChannel_.reset();
   } else
     session_.endInput(now);
+}
+void VoiceRuntime::press(int64_t now) {
+  if (pendingStart_)
+    endInput(now);
+  else
+    session_.press(now);
+}
+bool VoiceRuntime::interruptible() const {
+  const Config& c = config_.get();
+  const AssistSession::State state = session_.state();
+  return homeAssistant() && c.wakeWord && c.wakeInterrupts && !pendingStart_ && !errorFeedback_ &&
+         (state == AssistSession::State::Processing || state == AssistSession::State::Speaking);
+}
+bool VoiceRuntime::interrupt(int64_t now, MicrophoneMark from) {
+  if (!interruptible() || !session_.stop()) return false;
+  logf("voice: the wake word stopped the answer");
+  // The voice channel stays claimed, so nothing else plays in between. The new request waits for the
+  // speaker to fall silent, as any start does.
+  if (!begin(now, from)) return false;
+  resume_ = true;
+  return true;
 }
 void VoiceRuntime::tick(int64_t now, bool allowed) {
   if (now >= feedbackUntil_) errorFeedback_ = false;
@@ -156,7 +177,8 @@ void VoiceRuntime::startPending(int64_t now) {
     // What was said since the request began goes along, so the question may follow the wake word
     // at once. The hub replays it when Home Assistant lets the capture start.
     if (startFrom_) startFrom_(from_);
-    session_.begin(now);
+    session_.begin(now, resume_);
+    resume_ = false;
   }
 }
 void VoiceRuntime::pollDownload(int64_t now) {
