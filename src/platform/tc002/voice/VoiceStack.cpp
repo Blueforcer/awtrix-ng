@@ -21,13 +21,18 @@ VoiceStack::VoiceStack(const Setup& setup)
   if (!setup.supervised) return;
   ClipStore::removeLeftovers(TC002_VOLATILE_DIR);
   if (!setup.speaker) return;
-  if (!setup.wakeWordModel.empty()) {
+  words_.emplace(setup.wakeWordModel, setup.wakeWordDirectory, setup.uploadReserveBytes,
+                 [this](const std::string& model) {
+                   if (wake_) wake_->useModel(model);
+                 });
+  if (std::string model = words_->load(); !model.empty()) {
     std::string error;
     auto microphone = hub_.attach([this](const StreamEvent& e, int64_t now) {
       if (wake_) wake_->receive(e, now);
     });
-    wake_ = wake::WakeListener::open(setup.wakeWordModel, microphone.port(), std::make_unique<posix::WorkerThread>(),
-                                     error);
+    wake_ = wake::WakeListener::open(model, microphone.port(), std::make_unique<posix::WorkerThread>(), error);
+    if (!wake_ && words_->uploaded() && !(model = words_->refuse(error)).empty())
+      wake_ = wake::WakeListener::open(model, microphone.port(), std::make_unique<posix::WorkerThread>(), error);
     if (wake_) wakeMicrophone_ = std::move(microphone);
     else logf("wake word: %s", error.c_str());
   }
@@ -35,13 +40,16 @@ VoiceStack::VoiceStack(const Setup& setup)
   voiceMicrophone_ = hub_.attach([this](const StreamEvent& e, int64_t now) {
     if (runtime_) runtime_->receive(e, now);
   });
-  runtime_ = std::make_unique<VoiceRuntime>(setup.configDirectory, *speaker_, voiceMicrophone_.port());
+  runtime_ = std::make_unique<VoiceRuntime>(setup.configDirectory, *speaker_, voiceMicrophone_.port(),
+                                            [this](MicrophoneMark mark) { voiceMicrophone_.startFrom(mark); });
   api_.emplace(*runtime_, wake_ != nullptr,
                VoiceApi::Hooks{[this] { return router_->apps(); },
                                [this] { return start(VoiceTrigger::Api); },
                                [this] { return router_->listening(); },
                                [this] { return router_->wakeProblem(); },
-                               [this] { return router_->appProblem(); }});
+                               [this] { return router_->appProblem(); },
+                               [this] { return wake_ ? words_->name() : std::string(); },
+                               [this] { return wake_ && words_->uploaded(); }});
 }
 
 VoiceScripting* VoiceStack::composeScripting(ScriptSetup setup) {
@@ -87,6 +95,7 @@ void VoiceStack::draw(Canvas& canvas, int64_t now) {
 }
 
 bool VoiceStack::handle(const httplib::Request& request, httplib::Response& response) {
+  if (wake_ && api_ && words_->handle(request, response)) return true;
   return api_ && api_->handle(request, response);
 }
 
@@ -102,6 +111,9 @@ void VoiceStack::stopTransfers() {
   if (scripting_) scripting_->shutdown();
 }
 
-bool VoiceStack::eraseConfig() { return !runtime_ || runtime_->eraseConfig(); }
+bool VoiceStack::eraseConfig() {
+  const bool word = !words_ || words_->erase();
+  return (!runtime_ || runtime_->eraseConfig()) && word;
+}
 
 }

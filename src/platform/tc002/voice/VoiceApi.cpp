@@ -36,10 +36,12 @@ std::string VoiceApi::status() const {
   writer.beginObject()
       .key("config")
       .raw(config.publicJson())
-      .member("state", !app ? AssistSession::name(session.state()) : problem.empty() ? "ready" : "error")
+      .member("state", !app ? AssistSession::name(session.shownState()) : problem.empty() ? "ready" : "error")
       .member("error", error)
       .member("lastError", session.lastError())
       .member("wakeWordAvailable", wakeWordAvailable_)
+      .member("wakeWordName", hooks_.wakeWordName ? hooks_.wakeWordName() : std::string())
+      .member("wakeWordUploaded", hooks_.wakeWordUploaded && hooks_.wakeWordUploaded())
       .member("wakeListening", hooks_.wakeListening() && wakeProblem.empty())
       .key("assistantApps")
       .beginArray();
@@ -47,6 +49,9 @@ std::string VoiceApi::status() const {
   writer.endArray()
       .key("pipelines")
       .raw(session.pipelines())
+      .key("areas")
+      .raw(session.areas())
+      .member("areasError", session.areasError())
       .endObject();
   return json;
 }

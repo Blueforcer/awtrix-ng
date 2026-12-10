@@ -28,6 +28,7 @@
 #include "core/synth/SongParser.h"
 #include "persistence/AssetProbe.h"
 #include "platform/linux/host/HostStore.h"
+#include "platform/linux/net/FileDownload.h"
 #include "platform/tc002/contract/AudioProtocol.h"
 #include "platform/tc002/audio/Tc002AudioLink.h"
 #include "platform/tc002/audio/Tc002AudioMixer.h"
@@ -1564,6 +1565,11 @@ struct IcyServer {
   std::atomic<bool> sawIcyHeader{false};
   bool metadata = true;
   std::atomic<bool> rejectFirst{false};
+  // A spoken answer: its first bytes at once, the rest once holdAnswer is let go. A broken one ends
+  // after the first bytes, short of the length it announced.
+  std::string answer;
+  std::size_t answerFirst = 0;
+  std::atomic<bool> holdAnswer{false};
   std::thread thread;
   std::vector<std::thread> clients;
 
@@ -1623,6 +1629,13 @@ struct IcyServer {
                                std::to_string(sizeof ksine_mono_64k_mp3) + "\r\nConnection: close\r\n\r\n";
       write(fd, head.data(), head.size());
       write(fd, ksine_mono_64k_mp3, sizeof ksine_mono_64k_mp3);
+    } else if (request.rfind("GET /answer", 0) == 0) {
+      const bool broken = request.rfind("GET /answer-broken", 0) == 0;
+      const std::string head = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: " +
+                               std::to_string(answer.size()) + "\r\nConnection: close\r\n\r\n";
+      bool okay = write(fd, head.data(), head.size()) && write(fd, answer.data(), answerFirst);
+      while (okay && !broken && running && holdAnswer) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      if (okay && !broken) write(fd, answer.data() + answerFirst, answer.size() - answerFirst);
     } else if (request.rfind("GET /missing.mp3", 0) == 0) {
       const std::string head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
       write(fd, head.data(), head.size());
@@ -2074,6 +2087,219 @@ void test_a_url_one_shot_plays() {
   check(!rig.sink->oneShotPlaying(), "and nothing plays");
 }
 
+// A spoken answer as it downloads: the whole file is written at once, and the progress tells the
+// reader only what has come so far.
+struct Arriving {
+  std::string path;
+  std::shared_ptr<net::DownloadProgress> progress = std::make_shared<net::DownloadProgress>();
+  std::size_t shown = 0;
+  explicit Arriving(const std::string& bytes) {
+    char name[] = "/tmp/tc002-answer-XXXXXX";
+    const int fd = ::mkstemp(name);
+    check(fd >= 0 && ::write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()), "an answer file");
+    ::close(fd);
+    path = name;
+    check(progress->attach(path), "the reader opens it");
+  }
+  ~Arriving() { ::unlink(path.c_str()); }
+  void show(std::size_t upTo) {
+    if (upTo > shown) progress->wrote(upTo - shown);
+    shown = std::max(shown, upTo);
+  }
+};
+
+// Plays what a source has until it waits or ends.
+PcmSource::Read playOn(PcmSource& source, std::vector<int16_t>& out) {
+  for (;;) {
+    const int16_t* samples = nullptr;
+    std::size_t frames = 0;
+    const PcmSource::Read read = source.next(samples, frames);
+    if (read != PcmSource::Read::Data) return read;
+    out.insert(out.end(), samples, samples + frames * source.channels());
+  }
+}
+
+// Copies of half a second of a 128 kbit/s MP3, each with its ID3 tag in front as Home Assistant's
+// answers have one.
+std::string answerMp3(int copies) {
+  std::string mp3;
+  for (int i = 0; i < copies; ++i)
+    mp3.append(reinterpret_cast<const char*>(ksine_stereo_128k_mp3), sizeof ksine_stereo_128k_mp3);
+  return mp3;
+}
+
+std::vector<int16_t> decodedInFull(const std::string& mp3) {
+  writeAsset("/MP3/answer.mp3", mp3.data(), mp3.size());
+  Mp3FileSource whole(host::hostPath("/MP3/answer.mp3"));
+  return drainSource(whole);
+}
+
+bool startsWith(const std::vector<int16_t>& whole, const std::vector<int16_t>& part) {
+  return part.size() <= whole.size() && std::equal(part.begin(), part.end(), whole.begin());
+}
+
+// An answer plays while it downloads: once 400 ms are in, waiting when it runs dry until a second is
+// in again, and to the end of the finished download with the samples of the whole file.
+void test_an_answer_plays_while_it_loads() {
+  using Read = PcmSource::Read;
+  const std::string mp3 = answerMp3(8);
+  const std::vector<int16_t> expected = decodedInFull(mp3);
+  check(mp3.size() > 40000 && expected.size() > 8 * 40000, "almost four seconds of answer decode in full");
+  {
+    Arriving answer(mp3);
+    LoadingMp3Source source(answer.progress);
+    std::vector<int16_t> heard;
+    check(playOn(source, heard) == Read::Wait && heard.empty(), "nothing plays before anything came");
+    answer.show(5);
+    check(playOn(source, heard) == Read::Wait && heard.empty(), "a tag that only begins to come is waited for");
+    answer.show(2000);
+    check(playOn(source, heard) == Read::Wait && heard.empty(), "an eighth of a second is too little to begin");
+    answer.show(7000);
+    check(playOn(source, heard) == Read::Wait && !heard.empty(), "with 400 ms in it plays, up to where the download is");
+    check(source.rate() == 44100 && source.channels() == 2, "in the answer's format");
+    const std::size_t dry = heard.size();
+    answer.show(10000);
+    check(playOn(source, heard) == Read::Wait && heard.size() == dry, "run dry, a little more is not enough");
+    answer.show(27000);
+    check(playOn(source, heard) == Read::Wait && heard.size() > dry, "a second more is");
+    answer.show(mp3.size());
+    check(playOn(source, heard) == Read::Wait, "all bytes in, it still waits for the download's end");
+    answer.progress->end(true);
+    check(playOn(source, heard) == Read::End, "and ends where the finished download ends");
+    check(heard == expected, "with exactly the samples of the whole file");
+  }
+  {
+    Arriving answer(mp3);
+    LoadingMp3Source source(answer.progress);
+    std::vector<int16_t> heard;
+    for (std::size_t at = 0; at < mp3.size(); at += 997) {
+      answer.show(at);
+      playOn(source, heard);
+    }
+    answer.show(mp3.size());
+    answer.progress->end(true);
+    check(playOn(source, heard) == Read::End && heard == expected, "coming in odd pieces changes no sample");
+  }
+  {
+    Arriving answer(mp3);
+    LoadingMp3Source source(answer.progress);
+    std::vector<int16_t> heard;
+    answer.show(2000);
+    check(playOn(source, heard) == Read::Wait, "a short answer");
+    answer.progress->end(true);
+    check(playOn(source, heard) == Read::End && !heard.empty() && startsWith(expected, heard),
+          "that is all there plays at once");
+  }
+  {
+    Arriving answer(mp3);
+    LoadingMp3Source source(answer.progress);
+    std::vector<int16_t> heard;
+    answer.show(mp3.size() / 2);
+    check(playOn(source, heard) == Read::Wait && !heard.empty(), "half an answer plays");
+    answer.progress->end(false);
+    check(playOn(source, heard) == Read::Error, "a download that fails ends it as an error");
+    check(heard.size() < expected.size() && startsWith(expected, heard), "once what came has played");
+  }
+  {
+    Arriving answer(mp3);
+    LoadingMp3Source source(answer.progress);
+    std::vector<int16_t> heard;
+    answer.progress->end(false);
+    check(playOn(source, heard) == Read::Error && heard.empty(), "a download that fails before anything came ends at once");
+  }
+  {
+    const std::string junk(20000, 'x');
+    Arriving answer(junk);
+    LoadingMp3Source source(answer.progress);
+    std::vector<int16_t> heard;
+    answer.show(junk.size());
+    check(playOn(source, heard) == Read::Wait, "bytes without a frame are waited on while they load");
+    answer.progress->end(true);
+    check(playOn(source, heard) == Read::Error && heard.empty(), "and are an error once the download is done");
+  }
+  {
+    // A large tag in front, as with cover art: skipped while it comes, in any number of windows.
+    const std::size_t size = 20000;
+    std::string tagged = "ID3";
+    tagged += std::string{'\x04', '\0', '\0', static_cast<char>((size >> 21) & 0x7f), static_cast<char>((size >> 14) & 0x7f),
+                          static_cast<char>((size >> 7) & 0x7f), static_cast<char>(size & 0x7f)};
+    tagged += std::string(size, '\0');
+    tagged += mp3;
+    Arriving answer(tagged);
+    LoadingMp3Source source(answer.progress);
+    std::vector<int16_t> heard;
+    for (std::size_t at = 0; at <= size + 10 + 44 + 6000; at += 1500) {
+      answer.show(at);
+      check(playOn(source, heard) == Read::Wait && heard.empty(), "a tag is no sound, also while it comes");
+    }
+    answer.show(tagged.size());
+    answer.progress->end(true);
+    check(playOn(source, heard) == Read::End && heard == expected, "and the answer after it plays as it is");
+  }
+}
+
+// The speaker plays an answer while it downloads: heard before the download is done, and a
+// download that breaks off ends it as failed.
+void test_sink_plays_an_answer_while_it_loads() {
+  IcyServer server;
+  server.answer = answerMp3(4);
+  const std::string origin = "http://127.0.0.1:" + std::to_string(server.port);
+  net::FileDownload download("/tmp", "tc002-answer", {2 * 1024 * 1024, 15000, false, nullptr});
+  Rig rig;
+  rig.helper.speed = 4;
+  posix::Hold channel = rig.sink->claimVoiceChannel();
+  check(static_cast<bool>(channel), "the voice assistant holds the speaker");
+  int64_t audible = -1;
+  net::FileDownload::Result result;
+
+  server.answerFirst = 3000;
+  server.holdAnswer = true;
+  download.start(origin, "/answer.mp3");
+  std::shared_ptr<const net::DownloadProgress> progress = download.progress();
+  check(rig.sink->playSystemDownload(progress), "an answer that still loads is taken");
+  check(waitFor([&] { return progress->bytes() == 3000; }, 3000), "its first bytes come");
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  check(rig.sink->systemStart(audible) == Tc002AudioSink::SystemStart::Pending && !rig.sink->systemFinished(),
+        "too little of it is no sound yet, and no end");
+  rig.sink->stopSystemSound();
+  download.cancel();
+  server.holdAnswer = false;
+  check(waitFor([&] { return rig.sink->systemFinished(); }, 3000) &&
+            rig.sink->systemStart(audible) != Tc002AudioSink::SystemStart::Audible,
+        "stopped, it ends unheard");
+  check(progress->state() == net::DownloadProgress::State::Failed, "and its download with it");
+
+  server.answerFirst = 12000;
+  server.holdAnswer = true;
+  const uint64_t before = rig.helper.get(&FakeHelper::total);
+  download.start(origin, "/answer.mp3");
+  progress = download.progress();
+  check(rig.sink->playSystemDownload(progress), "another answer");
+  check(waitFor([&] { return rig.sink->systemStart(audible) == Tc002AudioSink::SystemStart::Audible; }, 3000) &&
+            audible >= 0,
+        "is heard");
+  check(progress->state() == net::DownloadProgress::State::Loading && !rig.sink->systemFinished(),
+        "while its download still loads");
+  server.holdAnswer = false;
+  check(waitFor([&] { return download.poll(result); }, 5000) && result.success(), "the download ends");
+  ::unlink(result.path.c_str());
+  check(waitFor([&] { return rig.sink->systemFinished(); }, 10000) &&
+            rig.sink->systemStart(audible) == Tc002AudioSink::SystemStart::Audible,
+        "and the answer plays to its end");
+  const uint64_t whole = decodedInFull(server.answer).size() / 2;
+  const uint64_t sent = (rig.helper.get(&FakeHelper::total) - before) / sizeof(int16_t);
+  check(sent * 10 >= whole * 9, "all of it: " + std::to_string(sent) + " of " + std::to_string(whole));
+
+  server.answerFirst = 3000;
+  download.start(origin, "/answer-broken.mp3");
+  progress = download.progress();
+  check(rig.sink->playSystemDownload(progress), "an answer whose download breaks off");
+  check(waitFor([&] { return download.poll(result); }, 5000) && !result.success(), "fails to load");
+  check(waitFor([&] { return rig.sink->systemFinished(); }, 5000) &&
+            rig.sink->systemStart(audible) == Tc002AudioSink::SystemStart::Failed,
+        "and ends as a failed playback");
+}
+
 void test_sink_station_without_helper() {
   IcyServer server;
   const std::string url = "http://127.0.0.1:" + std::to_string(server.port) + "/stream";
@@ -2150,6 +2376,8 @@ int main() {
   test_a_system_sound_is_an_alert();
   test_a_url_one_shot_plays();
   test_sink_station_without_helper();
+  test_an_answer_plays_while_it_loads();
+  test_sink_plays_an_answer_while_it_loads();
   check(StreamSource::waitForNetworkThreads(3000), "network threads end after their source");
   check(speech::SpeechSource::waitForWorkers(3000), "speech workers end after their source");
   std::error_code error;

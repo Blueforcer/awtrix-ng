@@ -69,23 +69,34 @@ namespace fs = std::filesystem;
 
 struct FakeVoice final : AssistantRouter::Voice {
   bool assistantOff = false, homeAssistantChosen = false, wakeWordOn = true, isReady = false, isBusy = false,
-       isStarting = false;
+       isStarting = false, interruptsOn = true, isInterruptible = false;
   std::string app = "Chat";
   const std::string none;
   WakeSensitivity sensitivity = WakeSensitivity::Normal;
   std::optional<float> cutoff;
-  unsigned begins = 0;
+  unsigned begins = 0, interrupts = 0;
+  MicrophoneMark from;
   WakeSensitivity wakeSensitivity() const override { return sensitivity; }
   std::optional<float> wakeCutoff() const override { return cutoff; }
   bool off() const override { return assistantOff; }
   bool homeAssistant() const override { return homeAssistantChosen; }
   const std::string& assistantApp() const override { return assistantOff || homeAssistantChosen ? none : app; }
   bool wakeWord() const override { return wakeWordOn; }
+  bool wakeInterrupts() const override { return interruptsOn; }
   bool ready() const override { return isReady; }
   bool busy() const override { return isBusy; }
   bool starting() const override { return isStarting; }
-  bool begin(int64_t) override {
+  bool begin(int64_t, MicrophoneMark mark) override {
     ++begins;
+    from = mark;
+    return true;
+  }
+  bool interruptible() const override { return isInterruptible; }
+  // As Voice does: the new request then waits for the speaker, so it cannot be stopped again yet.
+  bool interrupt(int64_t, MicrophoneMark mark) override {
+    ++interrupts;
+    from = mark;
+    isInterruptible = false;
     return true;
   }
 };
@@ -509,7 +520,9 @@ void homeAssistantIgnoresLocalSpeech() {
   rig.voice.homeAssistantChosen = true;
   rig.voice.isReady = true;
   rig.speaking = true;
+  const MicrophoneMark api = rig.hub.mark();
   check(rig.start(VoiceTrigger::Api) && rig.voice.begins == 1, "Home Assistant Voice starts as it always did");
+  check(same(rig.voice.from, api), "from the moment it was asked to");
 }
 
 void aSessionKeepsTheInteraction() {
@@ -647,6 +660,70 @@ void wakeGating(const fs::path& model) {
   }
 }
 
+// With Home Assistant, the wake word stays through a request when it may stop the answer: muted
+// while Home Assistant listens, and heard while it thinks or speaks.
+void theWakeWordStopsHomeAssistant(const fs::path& model) {
+  {
+    Rig rig(&model);
+    rig.voice.homeAssistantChosen = true;
+    rig.voice.isReady = true;
+    rig.frames(300);
+    require(rig.router->listening() && rig.daemon.streaming(), "the wake word listens while Voice is ready");
+    rig.voice.isReady = false;
+    rig.voice.isBusy = true;
+    rig.frames(3000);
+    check(rig.router->listening() && rig.voice.begins == 0 && rig.voice.interrupts == 0 &&
+              count(rig.wakeSent, StreamControl::Probe) == 1 && count(rig.wakeSent, StreamControl::Stop) == 0,
+          "while Home Assistant listens, the wake word keeps its stream but reports nothing");
+    rig.voice.isInterruptible = true;
+    rig.framesUntil([&rig] { return rig.voice.interrupts != 0; }, kWakeWithinMs);
+    check(rig.voice.interrupts == 1 && rig.voice.begins == 0 && count(rig.wakeSent, StreamControl::Probe) == 1,
+          "while Home Assistant thinks or speaks, the wake word stops it, on the same stream and without a warm-up");
+    const MicrophoneMark now = rig.hub.mark();
+    check(rig.voice.from.epoch == now.epoch && rig.voice.from.sample > 0 && rig.voice.from.sample <= now.sample,
+          "from where the word was heard, so what follows it goes along");
+    rig.frames(3000);
+    check(rig.voice.interrupts == 1 && rig.voice.begins == 0, "a new request that waits is not stopped again");
+  }
+  {
+    Rig rig(&model);
+    rig.voice.homeAssistantChosen = true;
+    rig.voice.isReady = true;
+    rig.voice.interruptsOn = false;
+    rig.frames(300);
+    rig.voice.isReady = false;
+    rig.voice.isBusy = true;
+    rig.frame();
+    check(lastIs(rig.wakeSent, StreamControl::Stop) && !rig.router->listening(),
+          "switched off, the wake word stops its stream while Home Assistant handles a request, as before");
+  }
+  {
+    Rig rig(&model);
+    rig.voice.homeAssistantChosen = true;
+    rig.voice.isBusy = true;
+    rig.voice.isInterruptible = true;
+    rig.module.isBusy = true;
+    rig.frames(3000);
+    check(rig.router->listening() && rig.voice.interrupts == 0, "a script that records or plays keeps the answer");
+    rig.module.isBusy = false;
+    rig.allowed = false;
+    rig.frames(3000);
+    check(rig.voice.interrupts == 0, "and so does the boot intro, an update or setup mode");
+    rig.allowed = true;
+    rig.framesUntil([&rig] { return rig.voice.interrupts != 0; }, 2 * kWakeWithinMs);
+    check(rig.voice.interrupts == 1, "then the wake word stops it");
+  }
+  {
+    Rig rig(&model);
+    rig.voice.homeAssistantChosen = true;
+    rig.voice.isBusy = true;
+    rig.voice.isInterruptible = true;
+    rig.voice.wakeWordOn = false;
+    rig.frames(3000);
+    check(rig.wakeSent.empty() && rig.voice.interrupts == 0, "without the wake word nothing listens");
+  }
+}
+
 void theVoiceSetsTheLevel(const fs::path& model) {
   const fs::path dir = model.parent_path();
   fs::copy_file(model, dir / "doubtful.tflite");
@@ -685,6 +762,9 @@ void aLostMicrophoneComesBack(const fs::path& model) {
         "after its back-off it takes the microphone again");
   rig.framesUntil([&rig] { return rig.voice.begins != 0; }, kWakeWithinMs);
   check(rig.voice.begins == 1, "and hears the wake word again");
+  const MicrophoneMark now = rig.hub.mark();
+  check(rig.voice.from.epoch == now.epoch && rig.voice.from.sample > 0 && rig.voice.from.sample <= now.sample,
+        "Home Assistant gets the sample where the word was heard, so what follows it goes along");
   rig.hub.receive(rig.daemon.end("MCU microphone acquisition error", rig.now), rig.now);
   const unsigned probes = count(rig.wakeSent, StreamControl::Probe);
   rig.voice.wakeWordOn = false;
@@ -828,6 +908,7 @@ int main(int argc, char** argv) {
   aLapseEndsTheSessionOfTheTrigger();
   holdConditions();
   wakeGating(model);
+  theWakeWordStopsHomeAssistant(model);
   theVoiceSetsTheLevel(model);
   aLostMicrophoneComesBack(model);
   offStartsNothing();
