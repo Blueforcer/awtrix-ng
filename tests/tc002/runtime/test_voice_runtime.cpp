@@ -274,6 +274,25 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
 
 }
 
+// The answer shows once it is heard: while it loads the clock goes on thinking, also when Home
+// Assistant already did what was asked.
+void theAnswerShowsOnceItIsHeard() {
+  using Phase = tc002::voice::VoiceOverlay::Phase;
+  using State = tc002::voice::AssistSession::State;
+  check(VoiceRuntime::phaseFor(false, false, State::Speaking, false) == Phase::Processing,
+        "an answer that still loads keeps the clock thinking");
+  check(VoiceRuntime::phaseFor(false, false, State::Speaking, true) == Phase::Speaking,
+        "an answer that is heard shows the answer");
+  check(VoiceRuntime::phaseFor(false, false, State::Processing, true) == Phase::Processing,
+        "thinking stays thinking");
+  check(VoiceRuntime::phaseFor(false, false, State::Listening, false) == Phase::Listening,
+        "a question back listens");
+  check(VoiceRuntime::phaseFor(true, false, State::Speaking, true) == Phase::Error,
+        "an error wins over the answer");
+  check(VoiceRuntime::phaseFor(false, true, State::Ready, false) == Phase::Starting,
+        "a start that waits for the speaker shows the start");
+}
+
 int main() {
   char name[] = "/tmp/voice-runtime-test-XXXXXX";
   require(::mkdtemp(name) != nullptr, "a test folder");
@@ -284,6 +303,7 @@ int main() {
   offConnectsNothing(root / "off");
   statusNamesTheChosenAssistant(root / "status");
   wakeWordKeepsTheConnection(root / "post");
+  theAnswerShowsOnceItIsHeard();
   fs::remove_all(root);
   return awtrix::test::finish("tc002-voice-runtime");
 }

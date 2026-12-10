@@ -65,6 +65,13 @@ class Tc002Speaker : public audio::IAnalysisSource {
     int64_t audibleAtMs = -1;
     return available() && sink_.systemStart(audibleAtMs) == tc002::Tc002AudioSink::SystemStart::Audible;
   }
+  // The voice can be heard by nowMs (monotonic): it started and left the speaker's queue.
+  bool voiceAudible(int64_t nowMs) const {
+    int64_t audibleAtMs = -1;
+    return available() &&
+           sink_.systemStart(audibleAtMs) == tc002::Tc002AudioSink::SystemStart::Audible &&
+           audibleAtMs >= 0 && nowMs >= audibleAtMs;
+  }
 
  private:
   CoreEngine& engine_;

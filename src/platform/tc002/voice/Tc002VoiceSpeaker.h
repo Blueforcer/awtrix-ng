@@ -16,6 +16,7 @@ class Tc002VoiceSpeaker final : public VoiceSpeaker {
   void stop() override { speaker_.stopVoice(); }
   bool finished() const override { return !speaker_.available() || speaker_.voiceFinished(); }
   bool heard() const override { return speaker_.voiceHeard(); }
+  bool audible(int64_t now) const override { return speaker_.voiceAudible(now); }
 
  private:
   Tc002Speaker& speaker_;

@@ -42,6 +42,10 @@ class VoiceRuntime : public AssistantRouter::Voice {
   }
   bool starting() const override { return pendingStart_ || session_.starting(); }
   void draw(Canvas& canvas, int64_t now);
+  // The overlay's phase. The answer shows once it is heard: before that the clock still thinks,
+  // also when Home Assistant already did what was asked, because the answer loads in full first.
+  static VoiceOverlay::Phase phaseFor(bool errorFeedback, bool pendingStart, AssistSession::State state,
+                                      bool answerHeard);
   const ConfigStore& config() const { return config_; }
   const AssistSession& session() const { return session_; }
   bool loaded() const { return loaded_; }
@@ -70,6 +74,9 @@ class VoiceRuntime : public AssistantRouter::Voice {
   int64_t feedbackUntil_ = 0;
   bool errorFeedback_ = false;
   bool loaded_ = false, playing_ = false, pendingStart_ = false;
+  // The answer of this turn was heard; when its download began (-1: none yet).
+  bool answerHeard_ = false;
+  int64_t answerAskedAt_ = -1;
   std::string playbackPath_;
   posix::Hold voiceChannel_;
 };
