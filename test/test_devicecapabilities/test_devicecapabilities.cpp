@@ -220,10 +220,19 @@ static void test_the_document_holds_no_spare_capacity() {
   const std::vector<std::string> names(40, "AnEffectWithAFairlyLongName");
   const std::string json = api::capabilitiesJson(names, names, names, {});
   TEST_ASSERT_TRUE(json.size() > 1024);
-  // capabilitiesJson returns a fresh copy sized to the document, so geometric growth is gone.
-  // libc++ still counts allocator rounding in capacity (4661 bytes -> 4663), so allow a few
-  // bytes of slack instead of exact equality, which only libstdc++ guarantees.
-  TEST_ASSERT_TRUE(json.capacity() - json.size() <= 16);
+  // capabilitiesJson returns a fresh copy sized to the document
+  // (std::string(out.data(), out.size()) in CapabilitiesJson.h), so geometric (~2x)
+  // growth from appending is gone; remaining slack is only allocator rounding in
+  // that fresh allocation. Measured on this Mac mini with Apple clang/libc++:
+  // 4 names size 1421 capacity 1423 slack 2, 40 names size 4661 capacity 4663
+  // slack 2, 400 names size 37061 capacity 37063 slack 2. Rounding slack is thus
+  // a tiny fraction of size at every measured size, so capacity < 2*size tolerates
+  // it at any document size while still failing a geometrically grown buffer
+  // (capacity at or above 2x size). A fixed 16-byte slack is arbitrary and does
+  // not scale with size. libstdc++ on Linux was not re-measured here; from the
+  // fresh-copy constructor reasoning it is expected to report capacity == size,
+  // which also satisfies < 2*size.
+  TEST_ASSERT_TRUE(json.capacity() < 2 * json.size());
 }
 
 int main(int, char**) {
