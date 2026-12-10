@@ -167,6 +167,51 @@ async function testDisplayOwnership() {
   window.close();
 }
 
+async function testFieldRanges() {
+  const { window, store } = await boot();
+  const doc = window.document;
+  Object.assign(store.settings, { appDurationMs: 7000, transitionDurationMs: 400,
+    gamma: 2, scroll: { speed: 100 } });
+  store.system.webPort = 80;
+  await goto(window, '#/display');
+  const inputFor = key => control(doc, key)?.querySelector('input');
+  const appDuration = inputFor('appDurationMs');
+  assert(appDuration?.type === 'number' && appDuration.getAttribute('min') === '0' &&
+    appDuration.getAttribute('max') === '3600000' && appDuration.getAttribute('step') === '500',
+    'appDurationMs allows 0 up to 3600000 in 500 ms steps');
+  const transition = inputFor('transitionDurationMs');
+  assert(transition?.type === 'number' && transition.getAttribute('min') === '0' &&
+    transition.getAttribute('max') === '2147483647',
+    'transitionDurationMs allows up to the API int32 maximum, not just 5000');
+  const gamma = inputFor('gamma');
+  assert(gamma?.type === 'number' && gamma.getAttribute('min') === '1' &&
+    gamma.getAttribute('max') === null && gamma.getAttribute('step') === '0.1',
+    'gamma has no upper limit above 3');
+  const scrollSpeed = inputFor('scroll.speed');
+  assert(scrollSpeed?.type === 'number' && scrollSpeed.getAttribute('min') === '0' &&
+    scrollSpeed.getAttribute('max') === null &&
+    control(doc, 'scroll.speed')?.querySelector('.unit')?.textContent === '%',
+    'scroll speed is an unbounded number, not a slider capped at 200');
+  await change(window, appDuration, 0);
+  await change(window, transition, 6000);
+  await change(window, gamma, 4.5);
+  await change(window, scrollSpeed, 250);
+  doc.querySelector('#savebar .pri').click();
+  await flush(60);
+  assert(store.settingsPatch?.appDurationMs === 0 && store.settingsPatch?.transitionDurationMs === 6000 &&
+    store.settingsPatch?.gamma === 4.5 && store.settingsPatch?.scroll?.speed === 250,
+    'the boundary values reach the PATCH body unchanged');
+  await goto(window, '#/system');
+  const webPort = inputFor('webPort');
+  assert(webPort?.type === 'number' && webPort.getAttribute('min') === '0' &&
+    webPort.getAttribute('max') === '65535', 'webPort allows 0 up to 65535');
+  await change(window, webPort, 0);
+  doc.querySelector('#savebar .pri').click();
+  await flush(60);
+  assert(store.systemPut?.webPort === 0, 'webPort 0 reaches the system PUT body');
+  window.close();
+}
+
 async function testBuiltinAndModuleOfOneName() {
   const { window, store, netlog } = await boot();
   const doc = window.document;
@@ -279,6 +324,7 @@ async function main() {
   await testEditing();
   await testScriptsKeepTheirTextAndScriptsOff();
   await testDisplayOwnership();
+  await testFieldRanges();
   await testBuiltinAndModuleOfOneName();
   await testDefaultsInFoldedSections();
   await testOptionalScriptGroups();

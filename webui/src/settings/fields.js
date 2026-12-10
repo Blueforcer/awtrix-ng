@@ -7,9 +7,9 @@ const FIELDS={
  brightness:F('bright','slider','Brightness',BRI_H,{min:0,max:255}),
  autoBrightness:F('bright','toggle','Auto brightness','Follows the ambient light sensor.'),
  power:F('bright','toggle','Display on','Turns the matrix off without cutting power.'),
- appDurationMs:F('apps','number','Time per app','How long each app stays.',{min:1000,max:3600000,step:500,unit:'ms'}),
+ appDurationMs:F('apps','number','Time per app','How long each app stays.',{min:0,max:3600000,step:500,unit:'ms'}),
  autoTransition:F('apps','toggle','Auto rotation','Moves to the next app on its own.'),
- transitionDurationMs:F('apps','number','Transition duration','Length of the switch. 0 = instant.',{min:0,max:5000,unit:'ms'}),
+ transitionDurationMs:F('apps','number','Transition duration','Length of the switch. 0 = instant.',{min:0,max:2147483647,unit:'ms'}),
  transitionEffect:F('apps','select','Transition effect','Animation between two apps.',{opt:'transitions'}),
  transitionDirection:F('apps','select','Transition direction','Reverses directional effects.',{opt:[
    ['normal','Normal'],['reverse','Reverse']]}),
@@ -33,13 +33,13 @@ const FIELDS={
  'scroll.whenFits':F('text','select','Text that fits','For text short enough for the panel.',{opt:[
    ['static','Stand still'],
    ['scroll','Scroll anyway']]}),
- 'scroll.speed':F('text','slider','Scroll speed','100 % = normal, 0 stops.',{min:0,max:200,unit:'%'}),
+ 'scroll.speed':F('text','number','Scroll speed','100 % = normal, 0 stops.',{min:0,unit:'%'}),
  'scroll.gap':F('text','slider','Loop gap','Space between repetitions.',{min:0,max:64,unit:'px'}),
  'scroll.holdMs':F('text','slider','Pause','Before scrolling starts and at each bounce.',{min:0,max:5000,step:100,unit:'ms'}),
  overlay:F('overlay','select','Overlay','Not linked to real weather.',{opt:[['','None']].concat(OVERLAYS.map(o=>[o,o[0].toUpperCase()+o.slice(1)]))}),
  overlaySpeed:F('overlay','slider','Overlay speed','100 % = normal speed.',{min:10,max:200,step:5,unit:'%'}),
  saturation:F('color','slider','Saturation','0 % = grayscale.',{min:0,max:100,unit:'%'}),
- gamma:F('color','number','Gamma','Higher = darker mid-tones.',{min:1,max:3,step:0.1}),
+ gamma:F('color','number','Gamma','Higher = darker mid-tones.',{min:1,step:0.1}),
  colorCorrection:F('color','color','Color correction','Fixes a color cast. White = off.'),
  colorTint:F('color','color','Color tint','Tints the whole display. White = off.'),
 };
