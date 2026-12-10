@@ -49,7 +49,9 @@ void test_data_uri_declares_its_format() {
 }
 
 void test_data_uri_scheme_type_and_encoding_ignore_case() {
-  const auto source = icons::parse(std::string("DATA:Image/GIF;BASE64,") + kTinyGif);
+  // parse() returns a view into its input, so the URI must outlive the Source.
+  const std::string uri = std::string("DATA:Image/GIF;BASE64,") + kTinyGif;
+  const auto source = icons::parse(uri);
   TEST_ASSERT_TRUE(source.inlined());
   TEST_ASSERT_TRUE(source.format == icons::ImageFormat::kGif);
   TEST_ASSERT_EQUAL_STRING(kTinyGif, std::string(source.value).c_str());

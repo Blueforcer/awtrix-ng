@@ -20,7 +20,9 @@ int s_failNothrowNth = 0;
 
 struct alignas(std::max_align_t) AllocHeader {
   std::size_t bytes;
+  std::size_t magic;
 };
+constexpr std::size_t kAllocMagic = 0xA57A11C8F00D1234ull;
 
 bool shouldFail(std::size_t n) {
   if (s_trackAllocations) s_allocatedBytes += n;
@@ -31,6 +33,7 @@ void* allocate(std::size_t n) {
   auto* h = static_cast<AllocHeader*>(std::malloc(sizeof(AllocHeader) + n));
   if (!h) return nullptr;
   h->bytes = n;
+  h->magic = kAllocMagic;
   s_liveBytes += n;
   return h + 1;
 }
@@ -38,6 +41,13 @@ void* allocate(std::size_t n) {
 void deallocate(void* p) {
   if (!p) return;
   auto* h = static_cast<AllocHeader*>(p) - 1;
+  // Out-of-line libc++ allocations (e.g. std::string buffers) come from the system
+  // operator new on macOS, where this TU's operator new is inlined away and not exported
+  // for the dylib to interpose. Those pointers carry no header; free them as-is.
+  if (h->magic != kAllocMagic) {
+    std::free(p);
+    return;
+  }
   s_liveBytes -= h->bytes;
   std::free(h);
 }
@@ -343,7 +353,7 @@ void test_unsafe_names_rejected() {
 }
 
 std::string dataUri(const char* type, const unsigned char* bytes, unsigned int length) {
-  std::string b64(encode_base64_length(length), ' ');
+  std::string b64(encode_base64_length(length), '\0');
   encode_base64(bytes, length, reinterpret_cast<unsigned char*>(&b64[0]));
   return std::string("data:image/") + type + ";base64," + b64;
 }
@@ -387,7 +397,7 @@ void test_data_uri_icons_are_cached_apart_and_decoded_by_their_type() {
 
 void test_unsupported_icon_text_is_rejected_without_io() {
   useAsset(kGif8x8TwoFrames, kGif8x8TwoFrames_len);
-  std::string raw(encode_base64_length(kGif8x8TwoFrames_len), ' ');
+  std::string raw(encode_base64_length(kGif8x8TwoFrames_len), '\0');
   encode_base64(kGif8x8TwoFrames, kGif8x8TwoFrames_len,
                 reinterpret_cast<unsigned char*>(&raw[0]));
   ScriptIcon si;

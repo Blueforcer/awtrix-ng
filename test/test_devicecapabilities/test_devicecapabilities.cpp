@@ -220,7 +220,10 @@ static void test_the_document_holds_no_spare_capacity() {
   const std::vector<std::string> names(40, "AnEffectWithAFairlyLongName");
   const std::string json = api::capabilitiesJson(names, names, names, {});
   TEST_ASSERT_TRUE(json.size() > 1024);
-  TEST_ASSERT_EQUAL_UINT(json.size(), json.capacity());
+  // capabilitiesJson returns a fresh copy sized to the document, so geometric growth is gone.
+  // libc++ still counts allocator rounding in capacity (4661 bytes -> 4663), so allow a few
+  // bytes of slack instead of exact equality, which only libstdc++ guarantees.
+  TEST_ASSERT_TRUE(json.capacity() - json.size() <= 16);
 }
 
 int main(int, char**) {
