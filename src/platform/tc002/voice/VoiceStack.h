@@ -17,6 +17,7 @@
 #include "platform/tc002/voice/VoiceRuntime.h"
 #include "platform/tc002/voice/VoiceScripting.h"
 #include "platform/tc002/wake/WakeListener.h"
+#include "platform/tc002/wake/WakeWords.h"
 
 namespace awtrix::tc002::voice {
 
@@ -28,6 +29,9 @@ class VoiceStack {
     Tc002Speaker* speaker = nullptr;
     std::string wakeWordModel;
     std::string configDirectory;
+    // Where an uploaded wake word is kept, "" for none, and the storage an upload leaves free.
+    std::string wakeWordDirectory;
+    uint64_t uploadReserveBytes = 0;
   };
   struct ScriptSetup {
     std::function<bool(const std::string&)> visible;
@@ -64,6 +68,7 @@ class VoiceStack {
   std::optional<Tc002VoiceSpeaker> speaker_;
   std::unique_ptr<VoiceRuntime> runtime_;
   std::optional<VoiceApi> api_;
+  std::optional<wake::WakeWords> words_;
   std::unique_ptr<wake::WakeListener> wake_;
   std::unique_ptr<VoiceScripting> scripting_;
   AssistantRouter::NoModule noModule_;

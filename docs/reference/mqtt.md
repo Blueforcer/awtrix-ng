@@ -469,6 +469,7 @@ To see every failure in one place, subscribe to [`<P>/event/error`](#eventerror)
 <!-- only tc002 -->
 | `<P>/state/buttons/knob` | `"1"` / `"0"` | no | on every push and release of the knob, and on connect |
 | `<P>/event/knob` | `{"turn":N}` | no | when the knob turns |
+| `<P>/state/voice` | `idle`, `listening`, `processing`, `responding` or `error`, plain string (not JSON) | **yes** | on every change of the voice assistant, and on connect |
 <!-- /only -->
 | `<P>/event/error` | `{"source":…,"request":…,"error":{…}}` | no | when a command over MQTT or HTTP is rejected |
 | `<P>/state/screen` | `{"width":W,"height":H,"pixels":[…]}` | no | only as the reply to `cmd/screen/get` |
@@ -514,6 +515,24 @@ It is not retained: a new subscriber only sees turns made after it subscribed.
 
 ```bash
 mosquitto_sub -h broker.local -t 'awtrixNG/event/knob' -v
+```
+
+### state/voice
+
+What the [voice assistant](../guides/voice.md) is doing, as a plain string. It is retained and sent
+at once when it changes, so an automation can quiet the room while the clock listens and bring it
+back afterwards.
+
+| Value | Meaning |
+|---|---|
+| `idle` | Nothing to do: waiting for the wake word or the knob, not connected, or a request failed earlier |
+| `listening` | From the wake word, the knob or `cmd/voice/start` until the recording ends |
+| `processing` | The recording is done and the assistant works on the answer |
+| `responding` | The clock plays the answer |
+| `error` | The request failed and the clock shows it |
+
+```bash
+mosquitto_sub -h broker.local -t 'awtrixNG/state/voice' -v
 ```
 <!-- /only -->
 
@@ -595,6 +614,7 @@ not sent again.
 | `<P>/state/buttons/*` | no |
 <!-- only tc002 -->
 | `<P>/event/knob` | no |
+| `<P>/state/voice` | **yes** |
 <!-- /only -->
 | `<P>/event/error` | no |
 | `<P>/state/screen` | no |
@@ -724,6 +744,7 @@ These entities are created only when the hardware is there, so none of them stay
 | Knob | `binary_sensor` | `btnk` | `state/buttons/knob` | always |
 | Knob turn | `event` | `knob` | `event/knob`; event types `clockwise` / `counterclockwise`, attribute `steps` | always |
 | Assist | `button` | `assist` | `cmd/voice/start` | the voice assistant is available |
+| Assist state | `sensor` | `voice` | `state/voice`; `device_class: enum`, options `idle` / `listening` / `processing` / `responding` / `error` | the voice assistant is available |
 <!-- /only -->
 <!-- only esp32 -->
 | Volume | `number` | `vol` | `cmd/settings` → `volume`; 0–100, step 5, `%` | the clock has a sound output (buzzer or DFPlayer) |

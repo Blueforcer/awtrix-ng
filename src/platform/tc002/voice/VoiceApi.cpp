@@ -40,6 +40,8 @@ std::string VoiceApi::status() const {
       .member("error", error)
       .member("lastError", session.lastError())
       .member("wakeWordAvailable", wakeWordAvailable_)
+      .member("wakeWordName", hooks_.wakeWordName ? hooks_.wakeWordName() : std::string())
+      .member("wakeWordUploaded", hooks_.wakeWordUploaded && hooks_.wakeWordUploaded())
       .member("wakeListening", hooks_.wakeListening() && wakeProblem.empty())
       .key("assistantApps")
       .beginArray();

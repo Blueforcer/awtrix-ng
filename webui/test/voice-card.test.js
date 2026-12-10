@@ -10,10 +10,27 @@ const PIPES = [
 ];
 const HA = { url: 'http://ha.local:8123', tokenSet: true };
 
+// The wake word route as the clock answers it: the release's word or one upload, and why an upload is not used.
+function wordRoute(window, vc, log, method, o) {
+  const form = o.body instanceof window.FormData ? [...o.body.keys()] : null;
+  log.push({ method, word: true, form, headers: o.headers || {} });
+  const word = vc.word || (vc.word = { error: '' });
+  if (method === 'POST') {
+    if (vc.rejectWord) return new Response(JSON.stringify({ error: { code: 'validationFailed', message: vc.rejectWord } }), { status: 400 });
+    Object.assign(vc, { wakeWordName: 'Hey Mycroft', wakeWordUploaded: true });
+    word.error = '';
+  } else if (method === 'DELETE') {
+    Object.assign(vc, { wakeWordName: 'Hey Awtrix', wakeWordUploaded: false });
+    word.error = '';
+  }
+  return new Response(JSON.stringify({ name: vc.wakeWordName, uploaded: vc.wakeWordUploaded, bytes: 47336, maxBytes: 524288, error: word.error }));
+}
+
 function voiceMock(window, vc) {
   const device = window.fetch, log = [];
   window.fetch = async (url, o = {}) => {
     const p = String(url), method = (o.method || 'GET').toUpperCase();
+    if (p === '/api/v1/voice/wake-word') return wordRoute(window, vc, log, method, o);
     if (p !== '/api/v1/voice') return device(url, o);
     if (method === 'GET') { log.push({ method }); return new Response(JSON.stringify(vc)); }
     const body = JSON.parse(o.body);
@@ -50,13 +67,16 @@ async function open(voice, vc) {
   };
   const status = sec && sec.querySelector('.badge');
   const wake = sec && sec.querySelector('input[type=checkbox]');
+  const wordIn = sec && sec.querySelector('input[type=file]'), wordRow = wordIn && wordIn.closest('.frow');
   return { window, log, vc, sec, tr, shown, status,
-    posts: () => log.filter(l => l.method === 'POST'),
+    posts: () => log.filter(l => l.method === 'POST' && !l.word),
     toast: () => [...window.document.querySelectorAll('.toast')].pop()?.textContent || '',
     hint: status && status.closest('.frow').querySelector('.help'),
     url: sec && sec.querySelector('input[inputmode=url]'), token: sec && sec.querySelector('input[type=password]'),
     dev: sec && sec.querySelector('input[placeholder="' + tr('vcDevP') + '"]'),
     wake, wakeHint: wake && wake.closest('.frow').querySelector('.help'),
+    wordIn, word: wordRow && wordRow.querySelector('.badge'), wordHint: wordRow && wordRow.querySelector('.help'),
+    wordBack: wordRow && [...wordRow.querySelectorAll('button')].find(b => b.textContent === tr('svBuiltin')),
     assist: selects[0], sens: selects[1], pipe: selects[2], cut: sec && sec.querySelector('input[type=number]'),
     box: sec && sec.querySelector('details'),
     connect: buttons.find(b => b.textContent === tr('vcConnect')),
@@ -87,6 +107,14 @@ async function commit(c, input, value) {
   input.value = value;
   input.dispatchEvent(new c.window.Event('change'));
   await flush(80);
+}
+
+const wakeHelp = (c, word = 'Hey AWTRIX') => c.tr('vcWakeH').replace('{w}', word);
+
+function choose(c, names) {
+  const files = names.map(name => new c.window.File([new Uint8Array([1, 2, 3])], name));
+  Object.defineProperty(c.wordIn, 'files', { configurable: true, value: files });
+  c.wordIn.dispatchEvent(new c.window.Event('change'));
 }
 
 async function toggle(c, value) {
@@ -246,13 +274,13 @@ async function states() {
 async function wakeWord() {
   await card(ready({ wakeListening: true }), async c => {
     assert.equal(c.wake.checked, false, 'the wake word starts off');
-    assert.equal(c.wakeHint.textContent, c.tr('vcWakeH'), 'it keeps its microphone help');
+    assert.equal(c.wakeHint.textContent, wakeHelp(c), 'it keeps its microphone help');
     assert.equal(c.shown(c.sens), false, 'no sensitivity while it is off');
     await toggle(c, true);
     assert.deepEqual(c.posts().map(p => p.body), [{ wakeWord: true }], 'the switch saves at once and only itself');
     assert.equal(c.wake.checked, true, 'the switch shows what the device has');
     assert.equal(c.shown(c.sens), true, 'on, the sensitivity shows');
-    assert.equal(c.wakeHint.textContent, c.tr('vcWakeH'), 'a clock that listens needs no note');
+    assert.equal(c.wakeHint.textContent, wakeHelp(c), 'a clock that listens needs no note');
   });
 
   await card(ready({ wakeListening: true, config: { wakeWord: true, wakeSensitivity: 'high' } }), async c => {
@@ -277,7 +305,7 @@ async function wakeWord() {
   });
 
   await card(ready({ state: 'speaking', config: { wakeWord: true } }), async c => {
-    assert.equal(c.wakeHint.textContent, c.tr('vcWakeH'), 'a request running is no reason for a note');
+    assert.equal(c.wakeHint.textContent, wakeHelp(c), 'a request running is no reason for a note');
     assert.equal(c.wakeHint.classList.contains('warn'), false);
   });
 
@@ -287,6 +315,66 @@ async function wakeWord() {
 
   await card(ready({ wakeWordAvailable: false, config: { wakeWord: true } }), async c => {
     for (const node of [c.wake, c.sens]) assert.equal(c.shown(node), false, 'without a wake word on the clock the rows are hidden');
+  });
+}
+
+async function ownWord() {
+  const named = { wakeListening: true, wakeWordName: 'Hey Awtrix', wakeWordUploaded: false };
+  await card(ready({ ...named, config: { wakeWord: true } }), async c => {
+    for (const key of ['vcWord', 'vcWordH', 'vcWordPick', 'vcWordBad']) assert.notEqual(c.tr(key), key, key + ' has a text');
+    assert.equal(c.shown(c.word), true, 'with the wake word on, its word shows');
+    assert.equal(c.word.textContent, 'Hey Awtrix · ' + c.tr('svBuiltinTag'), "the release's word, marked as built in");
+    assert.equal(c.shown(c.wordBack), false, "nothing to remove while the release's word counts");
+    assert.equal(c.wordHint.textContent, c.tr('vcWordH'));
+    assert.equal(c.wakeHint.textContent, wakeHelp(c, 'Hey Awtrix'), 'the help names the word to say');
+    assert.equal(c.wordIn.accept, '.tflite,.json');
+    assert.equal(c.wordIn.multiple, true, 'model and settings are chosen together');
+
+    for (const names of [['hey_mycroft.tflite'], ['a.tflite', 'b.tflite'], ['hey_mycroft.tflite', 'hey_mycroft.json', 'notes.txt']]) {
+      choose(c, names); await flush(80);
+      assert.equal(c.toast(), c.tr('vcWordPick'), 'not a model with its settings: ' + names.join(', '));
+    }
+    assert.ok(!c.log.some(l => l.word && l.method !== 'GET'), 'and nothing is sent');
+
+    c.vc.rejectWord = 'settings: feature_step_size must be 10';
+    choose(c, ['hey_mycroft.json', 'hey_mycroft.tflite']); await flush(80);
+    assert.equal(c.toast(), 'settings: feature_step_size must be 10', 'a refusal says why');
+    assert.equal(c.word.textContent, 'Hey Awtrix · ' + c.tr('svBuiltinTag'), 'and changes nothing');
+    delete c.vc.rejectWord;
+
+    choose(c, ['hey_mycroft.json', 'hey_mycroft.tflite']); await flush(80);
+    const sent = c.log.filter(l => l.word && l.method === 'POST').pop();
+    assert.deepEqual(sent.form, ['model', 'settings'], 'model and settings go up as one form');
+    assert.equal(sent.headers['X-Awtrix-Voice'], '1', "from the clock's own page");
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.word.textContent, 'Hey Mycroft', 'the upload is the word now');
+    assert.equal(c.shown(c.wordBack), true);
+    assert.equal(c.wakeHint.textContent, wakeHelp(c, 'Hey Mycroft'), 'and the help names it');
+
+    c.wordBack.click(); await flush();
+    assert.ok(!c.log.some(l => l.word && l.method === 'DELETE'), 'the first click only asks for confirmation');
+    c.wordBack.click(); await flush(80);
+    const removed = c.log.filter(l => l.word && l.method === 'DELETE');
+    assert.equal(removed.length, 1);
+    assert.equal(removed[0].headers['X-Awtrix-Voice'], '1');
+    assert.equal(c.word.textContent, 'Hey Awtrix · ' + c.tr('svBuiltinTag'), "back to the release's word");
+    assert.equal(c.shown(c.wordBack), false);
+  });
+
+  const refused = 'wake.tflite does not belong to wake.json, upload the wake word again';
+  await card(ready({ ...named, word: { error: refused }, config: { wakeWord: true } }), async c => {
+    assert.equal(c.wordHint.textContent, c.tr('vcWordBad').replace('{s}', refused), 'an upload refused at the start says why');
+    assert.ok(c.wordHint.classList.contains('warn'));
+  });
+
+  await card(ready({ ...named, config: { wakeWord: false } }), async c => {
+    assert.equal(c.shown(c.word), false, 'with the wake word off its word hides');
+    assert.ok(!c.log.some(l => l.word), 'and is not asked for');
+  });
+
+  await card(ready({ wakeListening: true, config: { wakeWord: true } }), async c => {
+    assert.equal(c.shown(c.word), false, 'a clock that names no word shows no row');
+    assert.equal(c.wakeHint.textContent, wakeHelp(c), "and the help names the release's word");
   });
 }
 
@@ -539,10 +627,11 @@ async function reasons() {
   await homeAssistantFromScratch();
   await states();
   await wakeWord();
+  await ownWord();
   await customCutoff();
   await saving();
   await removeToken();
   await assistant();
   await reasons();
-  console.log('voice-card: gating, setup from scratch, states and reasons, wake word, custom cutoff, saving, confirmed token removal, assistant choice and reason texts passed');
+  console.log('voice-card: gating, setup from scratch, states and reasons, wake word, own word, custom cutoff, saving, confirmed token removal, assistant choice and reason texts passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });
