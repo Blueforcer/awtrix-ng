@@ -407,6 +407,21 @@ void aLocalAnswerWithAQuestionListensAgain() {
   check(r.session.ready(), "an answer Home Assistant handled itself without a question ends the conversation");
 }
 
+void asksHomeAssistantToCleanTheAudio() {
+  Rig r;
+  r.begin();
+  const std::string run = r.sent.back().first;
+  check(run.find(R"("type":"assist_pipeline/run")") != std::string::npos &&
+            run.find(R"("noise_suppression_level":2)") != std::string::npos &&
+            run.find(R"("auto_gain_dbfs":31)") != std::string::npos,
+        "the run asks Home Assistant to suppress noise and to level the voice: " + run);
+  answer(r, 2, 110, true);
+  const std::string next = r.sent.back().first;
+  check(next.find(R"("noise_suppression_level":2)") != std::string::npos &&
+            next.find(R"("auto_gain_dbfs":31)") != std::string::npos,
+        "and so does every recording after it: " + next);
+}
+
 void sendsWhatTheHubHeldBack() {
   Rig r;
   r.begin();
@@ -536,6 +551,7 @@ int main() {
   asksBackAtMostTenTimes();
   anAgentQuestionKeepsTheConversation();
   aLocalAnswerWithAQuestionListensAgain();
+  asksHomeAssistantToCleanTheAudio();
   sendsWhatTheHubHeldBack();
   {
     Rig r;

@@ -52,6 +52,10 @@ MQTT and the API open the app instead ([A trigger](voice-module.md#a-trigger)).
   follow at once (see [Wake word](wake-word.md)); after a hold the user speaks when the house opens
   its mouth and the level bars appear. While the house smiles next to a row of dim dots, Home
   Assistant is preparing recognition and no microphone audio is captured yet.
+- The run request asks Home Assistant to clean the recording before speech detection and
+  transcription: `noise_suppression_level` 2 of 4 and `auto_gain_dbfs` 31 (`kNoiseSuppressionLevel`,
+  `kAutoGainDbfs`). The clock sends its microphone unprocessed. Home Assistant runs speex on it, and
+  the default `audio_processing` of a speech-to-text provider prefers both.
 - Home Assistant's voice activity detection ends the input: the run request sends no `no_vad`, and
   every stock speech-to-text provider sets `requires_external_vad`, so the pipeline's
   `VoiceCommandSegmenter` stops after 0.7 s of silence following speech, and after 15 s in any

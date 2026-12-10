@@ -112,6 +112,8 @@ bool AssistSession::startRun(int64_t now) {
   w.key("input")
       .beginObject()
       .member("sample_rate", 16000)
+      .member("noise_suppression_level", kNoiseSuppressionLevel)
+      .member("auto_gain_dbfs", kAutoGainDbfs)
       .endObject()
       .endObject();
   state_ = State::Starting;

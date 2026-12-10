@@ -60,6 +60,9 @@ class AssistSession {
   // kMaxFollowUps in a row; it ends after kFollowUpQuietMs of silence.
   static constexpr int64_t kFollowUpQuietMs = 5000;
   static constexpr int kMaxFollowUps = 10;
+  // Home Assistant's processing of the raw microphone: noise suppression 0 (off) to 4 and automatic
+  // gain 0 (off) to 31 dBFS, which help a speaker across the room.
+  static constexpr int kNoiseSuppressionLevel = 2, kAutoGainDbfs = 31;
   bool send(std::string json);
   bool startRun(int64_t now);
   void finish(int64_t now);

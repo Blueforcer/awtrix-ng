@@ -14,6 +14,8 @@ With Home Assistant as the assistant, the clock keeps a connection to it. Holdin
 request, and so does the wake word "Hey AWTRIX" once you switch it on: the clock records what you
 say and sends it to your voice assistant in Home Assistant. Home Assistant
 carries out the request and sends back a spoken answer, which the clock plays through its speaker.
+The clock asks Home Assistant to filter noise out of the recording and to even out its volume, which
+helps when you speak from across the room.
 When the answer asks you something, the clock listens again without the wake word, so you can simply
 reply. A question in the middle of the answer counts too, whether a conversation agent such as an AI
 model in Home Assistant asks it or Home Assistant itself. Other answers end the conversation, so a
