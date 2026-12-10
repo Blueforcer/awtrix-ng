@@ -100,6 +100,12 @@ Its settings stay saved, so picking **Home Assistant** again is enough.
 The answer plays at the alert volume, `alertVolume`, as a share of the master volume. A radio
 station that was playing comes back afterwards. See [Volume](sounds.md#volume).
 
+With **Play the answer while it loads** on (the default), the clock starts to speak once the beginning
+of the answer has arrived and loads the rest while it speaks. With an AI agent behind Home Assistant
+it can start before the agent has finished writing. If the answer stutters, switch it off under
+**System → Voice assistant**: the clock then loads the whole answer before it speaks. This works for
+MP3 answers. Others always load in full first.
+
 Home Assistant listens for about 15 seconds at most. To finish sooner, press the knob briefly. A
 short press before the house opens its mouth cancels the request.
 

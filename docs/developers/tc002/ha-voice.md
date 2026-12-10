@@ -117,6 +117,22 @@ runtime's CA store (`--ca-file`, `tls/TlsTrust`), the store every HTTPS client u
 within 15 s and without redirects; cancelling uses a duplicated socket descriptor and never waits
 for an HTTP client lock. MP3s played from a URL use the same downloader.
 
+**Answer while it loads.** With `earlyAnswer` on (the default), an MP3 answer plays while it loads.
+`FileDownload::progress()` hands out the file and how much of it is written; `LoadingMp3Source` reads
+it and plays as the sink's system one-shot. It starts once about 400 ms of audio is there, waits for
+1 s more after it runs dry (the mixer plays silence meanwhile) and ends once the download is done and
+every frame has played. A download that fails or stalls ends the sound as failed, and the session
+reports `playbackFailed`. When Home Assistant streams its speech (`tts_output.stream_response` at
+`run-start`, then `tts_start_streaming` in `intent-progress`), the session starts the answer from the
+`run-start` URL while it is still `Processing`; a `tts-end` with the same URL does not start it again.
+Home Assistant starts that speech once the agent has written more than 60 characters, or before a
+tool call, and the speech goes quiet while the tool runs. So the download of such an answer may stay
+quiet for 30 s, as long as the session waits for an answer, and take 60 s in all
+(`VoiceRuntime::waitFor`); any other answer keeps 5 s and 15 s. The overlay shows the answer
+only once it can be heard. While it plays, the API's `state` is `speaking` and MQTT says `responding`, also
+before `tts-end` (`AssistSession::shownState`). Other formats and `earlyAnswer: false` load the whole
+file first.
+
 **Timing.** The microphone starts only after Home Assistant's `stt-start`, with a 5 s deadline for
 Home Assistant and 1.5 s for the stream's start. A short press while Home Assistant is preparing
 cancels at once; a late readiness cannot start a recording. The daemon's boot-relative
@@ -166,8 +182,8 @@ request keeps it. It goes with the next `begin`, after
 `AssistSession::kLastErrorMs` (five minutes) or with `cancel`. The web UI has a label and a fix for
 every code. `POST /api/v1/voice` saves the supplied
 fields (`assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`,
-`wakeCutoff`) and reconnects, unless only `wakeWord`, `wakeSensitivity` or `wakeCutoff` changed: that
-leaves the connection and a running request alone.
+`wakeCutoff`, `earlyAnswer`) and reconnects, unless only `wakeWord`, `wakeSensitivity`, `wakeCutoff` or
+`earlyAnswer` changed: that leaves the connection and a running request alone.
 
 `assistant` names who answers the knob, the wake word, MQTT and the API: `off` (the default), `ha` or
 `app:<name>`. It is the only stored state. `enabled` is not written to the file. Reading, it is true for

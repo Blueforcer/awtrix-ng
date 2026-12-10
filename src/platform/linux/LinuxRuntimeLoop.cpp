@@ -135,7 +135,7 @@ void LinuxRuntime::tickNetwork(int64_t now) {
   mqtt_.tick();
   if (voice_->available()) {
     const tc002::voice::VoiceRuntime& voice = *voice_->runtime();
-    const char* state = tc002::voice::assistState(voice.starting(), voice.session().state(), voice.busy());
+    const char* state = tc002::voice::assistState(voice.starting(), voice.session().shownState(), voice.busy());
     if (voiceState_.due(state, mqtt_.online())) mqtt_.publish(tc002::voice::kStateTopic, state, true);
   }
   if (o_.physicalInput) {

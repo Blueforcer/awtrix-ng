@@ -32,7 +32,7 @@ struct Rig {
                          },
                          [this] { disconnected = true; },
                          voice.port(),
-                         [](const std::string&) { return true; },
+                         [](const AssistSession::Answer&) { return true; },
                          [] {}}};
   MicrophoneHub::Consumer keeper = hub.attach([this](const StreamEvent& e, int64_t) { kept.push_back(e); });
   std::vector<StreamEvent> kept;

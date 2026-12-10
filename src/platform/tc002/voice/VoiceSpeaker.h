@@ -1,8 +1,14 @@
 #pragma once
 
+#include <cstdint>
+#include <memory>
 #include <string>
 
 #include "platform/posix/Hold.h"
+
+namespace awtrix::net {
+class DownloadProgress;
+}
 
 namespace awtrix::tc002::voice {
 
@@ -14,6 +20,8 @@ class VoiceSpeaker {
   virtual posix::Hold holdMusic() = 0;
   virtual bool quiet() const = 0;
   virtual bool play(const std::string& path) = 0;
+  // An MP3 that is still downloading, played while it loads; false when this speaker cannot.
+  virtual bool playLoading(std::shared_ptr<const net::DownloadProgress> /*download*/) { return false; }
   virtual void stop() = 0;
   virtual bool finished() const = 0;
   virtual bool heard() const = 0;

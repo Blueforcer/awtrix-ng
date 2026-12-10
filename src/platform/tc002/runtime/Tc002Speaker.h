@@ -58,6 +58,10 @@ class Tc002Speaker : public audio::IAnalysisSource {
   void setSpeechVoice(std::shared_ptr<speech::SpeechVoice> voice) { sink_.setVoice(std::move(voice)); }
   bool speaking() const { return sink_.speaking(); }
   bool playVoice(const std::string& path) { return sink_.playSystemSound(path, 0); }
+  // An MP3 answer that is still downloading, played while it loads.
+  bool playVoiceWhileLoading(std::shared_ptr<const net::DownloadProgress> download) {
+    return sink_.playSystemDownload(std::move(download));
+  }
   void stopVoice() { sink_.stopSystemSound(); }
   bool voiceFinished() const { return sink_.systemFinished(); }
   bool voiceQuiet() const { return sink_.voiceQuiet(); }

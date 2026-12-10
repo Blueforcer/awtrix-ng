@@ -39,7 +39,7 @@ function voiceMock(window, vc) {
     if (body.clearToken) next.tokenSet = false;
     if (body.token) next.tokenSet = true;
     if (vc.reject) return new Response(JSON.stringify({ error: { code: 'validationFailed', field: vc.reject, message: 'invalid value' } }), { status: 422 });
-    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
+    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'earlyAnswer', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
     return new Response('{"ok":true}');
   };
   return log;
@@ -47,7 +47,7 @@ function voiceMock(window, vc) {
 
 function state(overrides = {}) {
   return { state: 'offline', error: '', lastError: '', pipelines: [], wakeWordAvailable: true, wakeListening: false, assistantApps: [], ...overrides,
-    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
+    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, earlyAnswer: true, url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
 }
 
 const ready = (overrides = {}) => state({ state: 'ready', pipelines: PIPES, ...overrides, config: { ...HA, ...overrides.config } });
@@ -67,6 +67,7 @@ async function open(voice, vc) {
   };
   const status = sec && sec.querySelector('.badge');
   const wake = sec && sec.querySelector('input[type=checkbox]');
+  const early = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcEarly')))?.querySelector('input[type=checkbox]');
   const wordIn = sec && sec.querySelector('input[type=file]'), wordRow = wordIn && wordIn.closest('.frow');
   return { window, log, vc, sec, tr, shown, status,
     posts: () => log.filter(l => l.method === 'POST' && !l.word),
@@ -75,6 +76,7 @@ async function open(voice, vc) {
     url: sec && sec.querySelector('input[inputmode=url]'), token: sec && sec.querySelector('input[type=password]'),
     dev: sec && sec.querySelector('input[placeholder="' + tr('vcDevP') + '"]'),
     wake, wakeHint: wake && wake.closest('.frow').querySelector('.help'),
+    early, earlyHint: early && early.closest('.frow').querySelector('.help'),
     wordIn, word: wordRow && wordRow.querySelector('.badge'), wordHint: wordRow && wordRow.querySelector('.help'),
     wordBack: wordRow && [...wordRow.querySelectorAll('button')].find(b => b.textContent === tr('svBuiltin')),
     assist: selects[0], sens: selects[1], pipe: selects[2], cut: sec && sec.querySelector('input[type=number]'),
@@ -315,6 +317,37 @@ async function wakeWord() {
 
   await card(ready({ wakeWordAvailable: false, config: { wakeWord: true } }), async c => {
     for (const node of [c.wake, c.sens]) assert.equal(c.shown(node), false, 'without a wake word on the clock the rows are hidden');
+  });
+}
+
+// Whether the answer plays while it loads: on by default, one switch that saves at once, only where
+// Home Assistant answers.
+async function earlyAnswer() {
+  await card(ready(), async c => {
+    assert.ok(c.early, 'the switch is there');
+    assert.notEqual(c.tr('vcEarly'), 'vcEarly', 'it has a name');
+    assert.equal(c.earlyHint.textContent, c.tr('vcEarlyH'), 'and says when to switch it off');
+    assert.equal(c.shown(c.early), true, 'with Home Assistant set up');
+    assert.equal(c.early.checked, true, 'on by default');
+    c.early.checked = false;
+    c.early.dispatchEvent(new c.window.Event('change'));
+    await flush(80);
+    assert.deepEqual(c.posts().map(p => p.body), [{ earlyAnswer: false }], 'the switch saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.early.checked, false, 'and shows what the device has');
+    assert.equal(c.wake.checked, false, 'the wake word is another switch');
+  });
+
+  await card(ready({ config: { earlyAnswer: false } }), async c => {
+    assert.equal(c.early.checked, false, 'off as the device has it');
+  });
+
+  await card(state(), async c => {
+    assert.equal(c.shown(c.early), false, 'not before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
+    assert.equal(c.shown(c.early), false, 'nor when an app answers');
   });
 }
 
@@ -627,6 +660,7 @@ async function reasons() {
   await homeAssistantFromScratch();
   await states();
   await wakeWord();
+  await earlyAnswer();
   await ownWord();
   await customCutoff();
   await saving();

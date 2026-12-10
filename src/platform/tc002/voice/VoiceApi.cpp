@@ -36,7 +36,7 @@ std::string VoiceApi::status() const {
   writer.beginObject()
       .key("config")
       .raw(config.publicJson())
-      .member("state", !app ? AssistSession::name(session.state()) : problem.empty() ? "ready" : "error")
+      .member("state", !app ? AssistSession::name(session.shownState()) : problem.empty() ? "ready" : "error")
       .member("error", error)
       .member("lastError", session.lastError())
       .member("wakeWordAvailable", wakeWordAvailable_)

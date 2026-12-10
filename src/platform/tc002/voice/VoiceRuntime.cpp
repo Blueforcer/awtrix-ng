@@ -20,12 +20,7 @@ VoiceRuntime::VoiceRuntime(std::string directory, VoiceSpeaker& speaker, Microph
                 },
                 [this] { socket_.cancel(); },
                 std::move(microphone),
-                [this](const std::string& target) {
-                  downloadGeneration_ =
-                      download_.start(config_.get().url, target);
-                  answerAskedAt_ = posix::monotonicMs();
-                  return true;
-                },
+                [this](const AssistSession::Answer& answer) { return speak(answer); },
                 [this] { stopSpeaker(); }}) {
   loaded_ = config_.load();
 }
@@ -52,8 +47,35 @@ void VoiceRuntime::removePlaybackFile() {
 void VoiceRuntime::stopSpeaker() {
   download_.cancel();
   if (playing_) speaker_.stop();
-  playing_ = false;
+  playing_ = loading_ = false;
   removePlaybackFile();
+}
+bool VoiceRuntime::playsWhileLoading(bool earlyAnswer, const AssistSession::Answer& answer) {
+  if (!earlyAnswer) return false;
+  if (!answer.mime.empty()) return answer.mime == "audio/mpeg" || answer.mime == "audio/mp3";
+  const std::string path = answer.target.substr(0, answer.target.find('?'));
+  return path.size() > 4 && path.compare(path.size() - 4, 4, ".mp3") == 0;
+}
+net::FileDownload::Wait VoiceRuntime::waitFor(const AssistSession::Answer& answer) {
+  if (!answer.early) return {};
+  return {kEarlyAnswerMs, kEarlyQuietSec};
+}
+// Loads the answer and plays it, while it loads or once it is in. An early answer that cannot play
+// while it loads is declined: it comes again with tts-end.
+bool VoiceRuntime::speak(const AssistSession::Answer& answer) {
+  const bool early = config_.get().earlyAnswer;
+  const bool whileLoading = playsWhileLoading(early, answer);
+  if (answer.early && !whileLoading) return false;
+  downloadGeneration_ = download_.start(config_.get().url, answer.target, waitFor(answer));
+  answerAskedAt_ = posix::monotonicMs();
+  answerEarly_ = early;
+  loading_ = whileLoading && speaker_.playLoading(download_.progress());
+  if (answer.early && !loading_) {
+    download_.cancel();
+    return false;
+  }
+  playing_ = loading_;
+  return true;
 }
 void VoiceRuntime::cancel() {
   errorFeedback_ = false;
@@ -140,23 +162,35 @@ void VoiceRuntime::startPending(int64_t now) {
 void VoiceRuntime::pollDownload(int64_t now) {
   net::FileDownload::Result result;
   if (!download_.poll(result)) return;
-  if (result.generation == downloadGeneration_ &&
-      session_.state() == AssistSession::State::Speaking) {
-    playbackPath_ = std::move(result.path);
-    playing_ = result.success() && speaker_.play(playbackPath_);
-    if (playing_) {
-      std::size_t bytes = 0;
-      if (struct stat file{}; ::stat(playbackPath_.c_str(), &file) == 0) bytes = static_cast<std::size_t>(file.st_size);
-      logf("voice: answer loaded in %lld ms (%zu bytes)",
-           static_cast<long long>(answerAskedAt_ >= 0 ? now - answerAskedAt_ : -1), bytes);
-    }
-    if (!playing_) session_.playbackDone(false, now);
-  } else if (!result.path.empty())
-    ::unlink(result.path.c_str());
+  if (result.generation != downloadGeneration_ || !session_.answering()) {
+    if (!result.path.empty()) ::unlink(result.path.c_str());
+    return;
+  }
+  playbackPath_ = std::move(result.path);
+  const auto loaded = [&] {
+    std::size_t bytes = 0;
+    if (struct stat file{}; ::stat(playbackPath_.c_str(), &file) == 0) bytes = static_cast<std::size_t>(file.st_size);
+    logf("voice: answer loaded in %lld ms (%zu bytes)",
+         static_cast<long long>(answerAskedAt_ >= 0 ? now - answerAskedAt_ : -1), bytes);
+  };
+  if (loading_) {
+    // It plays already. After a failed download it ends where the bytes end, as a failed playback.
+    if (result.success()) loaded();
+    return;
+  }
+  playing_ = result.success() && speaker_.play(playbackPath_);
+  if (playing_) loaded();
+  if (!playing_) session_.playbackDone(false, now);
 }
 void VoiceRuntime::finishPlayback(int64_t now) {
   if (!playing_ || !speaker_.finished()) return;
-  playing_ = false;
+  if (loading_) {
+    // A download that ended just now still says how long it took; whatever it still does, the
+    // answer is over.
+    pollDownload(now);
+    download_.cancel();
+  }
+  playing_ = loading_ = false;
   session_.playbackDone(speaker_.heard(), now);
   removePlaybackFile();
 }
@@ -176,21 +210,24 @@ VoiceOverlay::Phase VoiceRuntime::phaseFor(bool errorFeedback, bool pendingStart
   if (pendingStart) return Phase::Starting;
   switch (state) {
     case State::Listening: return Phase::Listening;
+    case State::Processing:
     case State::Speaking: return answerHeard ? Phase::Speaking : Phase::Processing;
-    case State::Processing: return Phase::Processing;
     default: return Phase::Starting;
   }
 }
 void VoiceRuntime::draw(Canvas& canvas, int64_t now) {
   if (!busy()) return;
   const auto state = session_.state();
-  if (state != AssistSession::State::Speaking) {
+  if (!session_.answering()) {
     answerHeard_ = false;
   } else if (!answerHeard_ && playing_ && speaker_.audible(now)) {
     answerHeard_ = true;
     if (answerAskedAt_ >= 0)
       logf("voice: answer heard %lld ms after Home Assistant sent it",
            static_cast<long long>(now - answerAskedAt_));
+    if (const int64_t ended = session_.questionEndedAt(); ended >= 0)
+      logf("voice: answer audible %lld ms after the question ended (early answer %s)",
+           static_cast<long long>(now - ended), answerEarly_ ? "on" : "off");
   }
   overlay_.draw(canvas, phaseFor(errorFeedback_, pendingStart_, state, answerHeard_), now);
 }

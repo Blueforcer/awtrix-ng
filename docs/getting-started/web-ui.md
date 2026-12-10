@@ -663,7 +663,8 @@ what to do if it is not. **Wake word** switches the experimental "Hey AWTRIX" on
 which word the clock listens for and takes [your own](../guides/voice.md#your-own-wake-word), and
 **Sensitivity** sets how easily the clock hears it. **Custom** adds a **Cutoff** field for a finer value. For Home Assistant,
 enter the address and an access token under **Home Assistant settings** and press **Connect**. With
-the clock connected, you also find **HA assistant** and **Room device** there. See
+the clock connected, you also find **HA assistant** and **Room device** there. With Home Assistant,
+**Play the answer while it loads** starts the answer before all of it has arrived. See
 [Voice assistant](../guides/voice.md).
 
 ### iPhone

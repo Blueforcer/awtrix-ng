@@ -7,8 +7,8 @@ add_awtrix_test(NAME tc002-audio-script SOURCES test_audio_script.cpp LIBRARIES 
 add_awtrix_test(NAME tc002-speech SOURCES test_speech.cpp ${TC002_SPEECH_SOURCES} ${TC002_SPEECH_VOICE_SOURCES}
   LIBRARIES awtrix_core awtrix_posix COMMAND "${PROJECT_SOURCE_DIR}/assets/speech/voice.atts")
 add_awtrix_test(NAME tc002-speech-source SOURCES test_speech_source.cpp ${TC002_SPEECH_SOURCES}
-  "${TC002_DIR}/audio/Tc002AudioMixer.cpp" "${TC002_DIR}/audio/Tc002AudioSources.cpp" LIBRARIES awtrix_core
-  TIMEOUT 60)
+  "${TC002_DIR}/audio/Tc002AudioMixer.cpp" "${TC002_DIR}/audio/Tc002AudioSources.cpp"
+  LIBRARIES awtrix_core awtrix_file_download TIMEOUT 60)
 add_awtrix_test(NAME tc002-speech-voice SOURCES test_speech_voice.cpp ${TC002_SPEECH_VOICE_SOURCES}
   "${TC002_SPEECH_DIR}/SpeechFrontend.cpp" LIBRARIES awtrix_core awtrix_posix COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/speech"
   TIMEOUT 120)

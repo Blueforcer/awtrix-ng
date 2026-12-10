@@ -13,6 +13,9 @@ class Tc002VoiceSpeaker final : public VoiceSpeaker {
   posix::Hold holdMusic() override { return speaker_.holdMusic(); }
   bool quiet() const override { return !speaker_.available() || speaker_.voiceQuiet(); }
   bool play(const std::string& path) override { return speaker_.playVoice(path); }
+  bool playLoading(std::shared_ptr<const net::DownloadProgress> download) override {
+    return speaker_.playVoiceWhileLoading(std::move(download));
+  }
   void stop() override { speaker_.stopVoice(); }
   bool finished() const override { return !speaker_.available() || speaker_.voiceFinished(); }
   bool heard() const override { return speaker_.voiceHeard(); }

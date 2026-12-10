@@ -216,6 +216,26 @@ bool Tc002AudioSink::playSystemSound(const std::string& path, uint32_t skipFrame
     request_.oneShotGroup = sound::Group::Alert;
     request_.systemPath = path;
     request_.systemSkipFrames = skipFrames;
+    request_.systemDownload.reset();
+    systemSeq_.store(request_.oneShotSeq);
+    systemAudibleAtMs_.store(-1);
+    systemStart_.store(SystemStart::Pending);
+    systemFinished_.store(false);
+  }
+  wake();
+  return true;
+}
+
+bool Tc002AudioSink::playSystemDownload(std::shared_ptr<const net::DownloadProgress> download) {
+  if (!available() || !download) return false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++request_.oneShotSeq;
+    request_.oneShot = Kind::System;
+    request_.oneShotGroup = sound::Group::Alert;
+    request_.systemPath.clear();
+    request_.systemSkipFrames = 0;
+    request_.systemDownload = std::move(download);
     systemSeq_.store(request_.oneShotSeq);
     systemAudibleAtMs_.store(-1);
     systemStart_.store(SystemStart::Pending);

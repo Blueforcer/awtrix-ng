@@ -61,6 +61,7 @@ void AssistSession::drop() {
   ports_.stopSpeaker();
   ports_.disconnect();
   state_ = State::Offline;
+  early_ = false;
 }
 void AssistSession::cancel() {
   drop();
@@ -96,7 +97,9 @@ bool AssistSession::startRun(int64_t now) {
   lastError_.clear();
   handler_ = -1;
   stt_ = recognitionEnded_ = runEnded_ = playbackEnded_ = false;
-  continues_ = spoke_ = false;
+  continues_ = spoke_ = early_ = false;
+  streamed_ = {};
+  questionEnded_ = -1;
   microphone_.cancel();
   run_ = ++request_;
   std::string json;
@@ -127,6 +130,7 @@ bool AssistSession::startRun(int64_t now) {
 }
 void AssistSession::stopCapture(int64_t now) {
   if (!microphone_.capturing()) return;
+  if (questionEnded_ < 0) questionEnded_ = now;
   microphone_.stop(now);
   deadline_ = now + kCaptureEndMs;
 }
@@ -324,6 +328,17 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
       return;
     }
     handler_ = static_cast<int>(handler);
+    // A text-to-speech that speaks while the agent writes serves the answer here from the start.
+    const auto output = api::memberValue(data, "tts_output");
+    bool streams = false;
+    api::memberValue(output, "stream_response").asBool(streams);
+    streamed_ = {};
+    if (streams && ttsTarget(config_, api::memberText(output, "url"), streamed_.target)) {
+      streamed_.mime = api::memberText(output, "mime_type");
+      streamed_.early = true;
+    } else {
+      streamed_.target.clear();
+    }
   } else if (stage == "stt-start") {
     if (handler_ < 0 || stt_) {
       fail(errors::haError, now);
@@ -335,11 +350,23 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
     microphone_.start(now);
   } else if (stage == "stt-vad-start") {
     spoke_ = true;
+  } else if (stage == "stt-vad-end") {
+    if (questionEnded_ < 0) questionEnded_ = now;
   } else if (stage == "stt-end") {
+    if (questionEnded_ < 0) questionEnded_ = now;
     recognitionEnded_ = true;
     stopCapture(now);
     state_ = State::Processing;
     deadline_ = now + kAnswerMs;
+  } else if (stage == "intent-progress") {
+    // Home Assistant began to speak the answer while the agent still writes it: it may play from
+    // here on, as far as the clock's setting and the answer's type allow.
+    bool speaking = false;
+    if (state_ == State::Processing && !early_ && !streamed_.target.empty() &&
+        api::memberValue(data, "tts_start_streaming").asBool(speaking) && speaking && ports_.speak(streamed_)) {
+      early_ = true;
+      deadline_ = now + kSpeakMs;
+    }
   } else if (stage == "intent-end") {
     const auto output = api::memberValue(data, "intent_output");
     bool more = false;
@@ -352,10 +379,18 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
     if (std::string id = api::memberText(output, "conversation_id"); !id.empty()) conversation_ = std::move(id);
   } else if (stage == "tts-end") {
     const auto output = api::memberValue(data, "tts_output");
-    const std::string url = api::memberText(output, "url");
-    std::string target;
-    if (state_ == State::Speaking || !ttsTarget(config_, url, target) ||
-        !ports_.speak(target)) {
+    Answer answer{"", api::memberText(output, "mime_type"), false};
+    if (state_ == State::Speaking || !ttsTarget(config_, api::memberText(output, "url"), answer.target)) {
+      fail(errors::playbackFailed, now);
+      return;
+    }
+    if (early_ && answer.target != streamed_.target) {
+      // Not the answer that already plays: this one counts.
+      ports_.stopSpeaker();
+      early_ = playbackEnded_ = false;
+    }
+    // An answer that began early plays on: it is the same one.
+    if (!early_ && !ports_.speak(answer)) {
       fail(errors::playbackFailed, now);
       return;
     }
@@ -371,7 +406,7 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
   }
 }
 void AssistSession::playbackDone(bool success, int64_t now) {
-  if (state_ != State::Speaking) return;
+  if (!answering()) return;
   if (!success) {
     fail(errors::playbackFailed, now);
     return;

@@ -3391,6 +3391,7 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 | `config.wakeWord` | boolean | saying the wake word starts the assistant |
 | `config.wakeSensitivity` | string | how easily the clock hears the wake word: `low`, `normal` or `high` |
 | `config.wakeCutoff` | number or `null` | how sure the clock must be that it heard the wake word, `0.3` to `0.99`. It replaces `config.wakeSensitivity` while set. `null` when not set |
+| `config.earlyAnswer` | boolean | the clock plays an MP3 answer while it still loads it. `true` by default |
 | `config.url` | string | the Home Assistant address, `""` when none is set |
 | `config.pipeline` | string | the chosen Assist pipeline ID, `""` for Home Assistant's default |
 | `config.device` | string | the Home Assistant device ID whose area is the clock's room, `""` when none is set |
@@ -3413,8 +3414,8 @@ curl http://<awtrix-ip>/api/v1/voice
 
 Changes the voice assistant settings.
 
-**Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `url`,
-`pipeline`, `device`, `token`, or `"clearToken": true` to delete the token. Fields you leave out keep
+**Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `earlyAnswer`,
+`url`, `pipeline`, `device`, `token`, or `"clearToken": true` to delete the token. Fields you leave out keep
 their value.
 
 * `assistant` is `off` (the default), `ha` or `app:<name>`. The name follows the rules for app names:
@@ -3434,6 +3435,9 @@ their value.
 * `wakeCutoff` is a number from `0.3` to `0.99`: how sure the clock must be that it heard the wake word.
   While it is set, it replaces `wakeSensitivity`. A lower value hears you from further away and starts
   by mistake more often. `null` removes it, and `wakeSensitivity` counts again. A change counts at once.
+* `earlyAnswer` is `true` (the default) or `false`. With `true`, an MP3 answer starts once its beginning
+  has arrived, and the rest loads while it plays. With `false`, the clock loads the whole answer first.
+  A change counts from the next answer.
 * After you change the address, send the token again.
 
 This route accepts requests only from the device's own web UI: it needs the header
@@ -3448,7 +3452,7 @@ other web pages and scripts from changing these settings. The scripts on the clo
 | Status | Condition |
 |---|---|
 | 403 | `forbiddenOrigin`: not sent from the device's own web UI |
-| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity` or `wakeCutoff` |
+| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff` or `earlyAnswer` |
 | 500 | `internalError`: the settings could not be saved |
 
 ```bash

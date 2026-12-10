@@ -261,6 +261,14 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
   check(sent(response) == 200 && !rig.runtime.wakeCutoff() &&
             has(rig.call("GET", "/api/v1/voice"), R"("wakeCutoff":null)"),
         "null removes it");
+  check(has(rig.call("GET", "/api/v1/voice"), R"("earlyAnswer":true)"), "the answer plays while it loads at first");
+  response = rig.call("POST", "/api/v1/voice", R"({"earlyAnswer":false})");
+  rig.runtime.tick(1001, true);
+  check(sent(response) == 200 && rig.probes() == 1 && !has(rig.call("GET", "/api/v1/voice"), R"("state":"offline")") &&
+            has(rig.call("GET", "/api/v1/voice"), R"("earlyAnswer":false)"),
+        "switching that off keeps the connection and is shown");
+  response = rig.call("POST", "/api/v1/voice", R"({"earlyAnswer":"off"})");
+  check(sent(response) == 422 && has(response, R"("field":"earlyAnswer")"), "it takes only true or false: " + response.body);
   response = rig.call("POST", "/api/v1/voice", R"({"wakeSensitivity":"loud"})");
   check(sent(response) == 422 && has(response, R"("field":"wakeSensitivity")"), "an unknown level is refused: " + response.body);
   response = rig.call("POST", "/api/v1/voice", R"({"pipeline":"p"})");
@@ -274,8 +282,8 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
 
 }
 
-// The answer shows once it is heard: while it loads the clock goes on thinking, also when Home
-// Assistant already did what was asked.
+// The answer shows once it is heard, also while Home Assistant still processes: while it loads the
+// clock goes on thinking, also when Home Assistant already did what was asked.
 void theAnswerShowsOnceItIsHeard() {
   using Phase = tc002::voice::VoiceOverlay::Phase;
   using State = tc002::voice::AssistSession::State;
@@ -283,14 +291,38 @@ void theAnswerShowsOnceItIsHeard() {
         "an answer that still loads keeps the clock thinking");
   check(VoiceRuntime::phaseFor(false, false, State::Speaking, true) == Phase::Speaking,
         "an answer that is heard shows the answer");
-  check(VoiceRuntime::phaseFor(false, false, State::Processing, true) == Phase::Processing,
+  check(VoiceRuntime::phaseFor(false, false, State::Processing, false) == Phase::Processing,
         "thinking stays thinking");
+  check(VoiceRuntime::phaseFor(false, false, State::Processing, true) == Phase::Speaking,
+        "an answer heard while Home Assistant still processes shows the answer");
   check(VoiceRuntime::phaseFor(false, false, State::Listening, false) == Phase::Listening,
         "a question back listens");
   check(VoiceRuntime::phaseFor(true, false, State::Speaking, true) == Phase::Error,
         "an error wins over the answer");
   check(VoiceRuntime::phaseFor(false, true, State::Ready, false) == Phase::Starting,
         "a start that waits for the speaker shows the start");
+}
+
+// Only an MP3 plays while it loads, and only with the setting on.
+void onlyAnMp3PlaysWhileItLoads() {
+  using Answer = tc002::voice::AssistSession::Answer;
+  check(VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.mp3", "audio/mpeg", true}),
+        "an MP3 by its type");
+  check(VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a", "audio/mp3", false}), "also named audio/mp3");
+  check(VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.mp3?x=1", "", false}),
+        "an MP3 by its name when Home Assistant names no type");
+  check(!VoiceRuntime::playsWhileLoading(false, Answer{"/api/tts_proxy/a.mp3", "audio/mpeg", true}),
+        "not with the setting off");
+  check(!VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.wav", "audio/wav", false}) &&
+            !VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.mp3", "audio/flac", false}) &&
+            !VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.wav", "", false}) &&
+            !VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/mp3", "", false}),
+        "any other answer loads in full first");
+  const auto normal = VoiceRuntime::waitFor(Answer{"/api/tts_proxy/a.mp3", "audio/mpeg", false});
+  check(normal.timeoutMs == 0 && normal.quietSec == 0, "an answer from tts-end keeps the download's limits");
+  const auto early = VoiceRuntime::waitFor(Answer{"/api/tts_proxy/a.mp3", "audio/mpeg", true});
+  check(early.timeoutMs == 60000 && early.quietSec == 30,
+        "an early answer may go quiet while the agent runs a tool, as long as the clock waits for an answer");
 }
 
 int main() {
@@ -304,6 +336,7 @@ int main() {
   statusNamesTheChosenAssistant(root / "status");
   wakeWordKeepsTheConnection(root / "post");
   theAnswerShowsOnceItIsHeard();
+  onlyAnMp3PlaysWhileItLoads();
   fs::remove_all(root);
   return awtrix::test::finish("tc002-voice-runtime");
 }

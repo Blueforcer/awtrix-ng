@@ -24,11 +24,19 @@ class AssistSession {
     Speaking,
     Error
   };
+  // An answer to play: where Home Assistant serves it, its type as Home Assistant names it ("" when
+  // it does not), and whether Home Assistant only began to speak it while the agent still writes.
+  struct Answer {
+    std::string target, mime;
+    bool early = false;
+  };
   struct Ports {
     std::function<bool(std::string, bool)> send;
     std::function<void()> disconnect;
     MicrophonePort microphone;
-    std::function<bool(const std::string&)> speak;
+    // false fails the request; for an early answer it only declines, the answer then comes with
+    // tts-end.
+    std::function<bool(const Answer&)> speak;
     std::function<void()> stopSpeaker;
   };
   explicit AssistSession(Ports ports) : ports_(std::move(ports)), microphone_(std::move(ports_.microphone)) {}
@@ -42,6 +50,13 @@ class AssistSession {
   void tick(int64_t now);
   void playbackDone(bool success, int64_t now);
   State state() const { return state_; }
+  // The answer plays: Speaking, or still Processing when it began early.
+  bool answering() const { return state_ == State::Speaking || (state_ == State::Processing && early_); }
+  // The state the clock reports, in its API and over MQTT: an answer that plays is Speaking, also
+  // when it began while Home Assistant still processes.
+  State shownState() const { return answering() ? State::Speaking : state_; }
+  // When the question ended: Home Assistant heard its end or the clock stopped recording; -1 before.
+  int64_t questionEndedAt() const { return questionEnded_; }
   bool busy() const;
   bool starting() const { return state_ == State::Starting; }
   bool ready() const { return state_ == State::Ready && supported_; }
@@ -85,6 +100,11 @@ class AssistSession {
   bool supported_ = false;
   bool stt_ = false, recognitionEnded_ = false, runEnded_ = false, playbackEnded_ = false;
   std::string conversation_;
+  // Where run-start said the answer is served while it is spoken; empty when it is not streamed.
+  Answer streamed_;
+  // The answer began to play before tts-end.
+  bool early_ = false;
+  int64_t questionEnded_ = -1;
   bool continues_ = false, followUp_ = false, spoke_ = false;
   int followUps_ = 0;
   int64_t deadline_ = 0, began_ = 0, probeAt_ = 0, lastErrorUntil_ = 0, quietUntil_ = 0;

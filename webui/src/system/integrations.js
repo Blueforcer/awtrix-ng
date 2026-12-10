@@ -120,6 +120,8 @@ function voiceSection(page){
     else toast(t('vcfwakeCutoff'),false);
   });
   const sensRow=actionRow(t('vcSens'),t('vcSensH'),[sens]),cutRow=actionRow(t('vcCut'),t('vcCutH'),[cut]);
+  const early=mkSwitch(true,()=>store({earlyAnswer:early.input.checked}));
+  const earlyRow=actionRow(t('vcEarly'),t('vcEarlyH'),[early.node]);
   const url=el('input',{type:'text',inputmode:'url',autocomplete:'off',spellcheck:'false',placeholder:'http://homeassistant.local:8123','aria-label':t('vcUrl')});
   const token=el('input',{type:'password',autocomplete:'new-password',spellcheck:'false','aria-label':t('vcToken')});
   const clear=armable(el('button',null,t('seRemove')),()=>store({clearToken:true}));
@@ -197,6 +199,8 @@ function voiceSection(page){
     }
     show([sensRow],hears&&c.wakeWord);
     show([cutRow],hears&&c.wakeWord&&sens.value==='custom');
+    early.input.checked=c.earlyAnswer!==false;
+    show([earlyRow],ha&&setUp);
     show([box],ha);
     const want=ha&&(!setUp||(!linked&&!!d.error))?true:linked?false:opened;
     if(want!==opened&&!box.contains(document.activeElement?.closest('input'))){opened=want;box.open=want;}
@@ -236,7 +240,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,earlyRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

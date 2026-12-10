@@ -18,6 +18,11 @@ struct Rig {
   std::vector<StreamControl> controls;
   bool disconnected = false;
   std::string tts;
+  // The answers the session asked to play; an early one is declined unless takesEarly. stops counts
+  // the times it stopped the speaker.
+  std::vector<AssistSession::Answer> spoken;
+  bool takesEarly = true;
+  int stops = 0;
   AssistSession session{{[&](std::string s, bool b) {
                            sent.emplace_back(s, b);
                            return true;
@@ -27,15 +32,18 @@ struct Rig {
                            controls.push_back(c);
                            return true;
                          },
-                         [&](const std::string& s) {
-                           tts = s;
+                         [&](const AssistSession::Answer& a) {
+                           if (a.early && !takesEarly) return false;
+                           tts = a.target;
+                           spoken.push_back(a);
                            return true;
                          },
-                         [] {}}};
+                         [&] { ++stops; }}};
   explicit Rig(std::string device = "") {
     connect(0, device);
     check(session.ready(), "pipeline validated");
     disconnected = false;
+    stops = 0;
   }
   void connect(int64_t now, const std::string& device = "") {
     session.connecting({false, "http://ha:8123", "secret", "", device}, now);
@@ -139,6 +147,43 @@ void wakeCutoffSetting() {
   check(cleared.erase(), "erase");
   ::rmdir(folder);
 }
+// Whether the answer plays while it loads: on unless switched off, kept across a restart, and no
+// reason to connect again.
+void earlyAnswerSetting() {
+  char folder[] = "/tmp/voice-early-XXXXXX";
+  check(::mkdtemp(folder) != nullptr, "a private folder");
+  const std::string path = std::string(folder) + "/voice.json";
+  {
+    ConfigStore store(folder);
+    ConfigStore::Rejection rejection;
+    check(store.load() && store.get().earlyAnswer &&
+              store.publicJson().find(R"("earlyAnswer":true)") != std::string::npos,
+          "a fresh clock plays the answer while it loads, and says so");
+    check(store.update(R"({"earlyAnswer":false})", rejection) && !store.get().earlyAnswer &&
+              store.publicJson().find(R"("earlyAnswer":false)") != std::string::npos,
+          "switched off and shown");
+    for (const char* bad : {R"({"earlyAnswer":"no"})", R"({"earlyAnswer":0})", R"({"earlyAnswer":null})"}) {
+      rejection = {};
+      check(!store.update(bad, rejection) && rejection.field == "earlyAnswer" && !store.get().earlyAnswer,
+            std::string("refused: ") + bad);
+    }
+    check(store.update(R"({"wakeWord":true})", rejection) && !store.get().earlyAnswer, "a request without it keeps it");
+    Config on = store.get();
+    on.earlyAnswer = true;
+    check(onlyWakeChanged(store.get(), on), "it is no connection setting");
+  }
+  {
+    ConfigStore saved(folder);
+    check(saved.load() && !saved.get().earlyAnswer, "it stays off after a restart");
+  }
+  std::ofstream(path, std::ios::trunc) << R"({"enabled":true,"url":"http://ha:8123","token":"t"})";
+  ::chmod(path.c_str(), 0600);
+  ConfigStore older(folder);
+  check(older.load() && older.get().earlyAnswer, "a file from before the setting plays the answer while it loads");
+  check(older.erase(), "erase");
+  ::rmdir(folder);
+}
+
 void savedFilesKeepTheirMeaning() {
   struct Shape {
     const char* file;
@@ -437,6 +482,167 @@ void sendsWhatTheHubHeldBack() {
   check(r.session.lastError() == "audioTooSlow", "live audio still has to be fresh");
 }
 
+// A run of the conversation agent up to its first words: Home Assistant heard the question end at
+// at + 4. stream says whether run-start offers the answer while it is spoken.
+void agentAnswerBegins(Rig& r, int id, int64_t at, bool stream = true) {
+  std::string start = R"({"runner_data":{"stt_binary_handler_id":7})";
+  if (stream)
+    start += R"(,"tts_output":{"token":"t.mp3","url":"/api/tts_proxy/t.mp3","mime_type":"audio/mpeg",)"
+             R"("stream_response":true})";
+  r.session.text(runEvent(id, "run-start", start + "}"), at);
+  r.session.text(runEvent(id, "stt-start"), at + 1);
+  const int epoch = r.session.captureEpoch();
+  r.session.receive({epoch, StreamEvent::Kind::Started, 0, 0, at + 2, false, {}, {}}, at + 2);
+  r.session.text(runEvent(id, "stt-vad-start"), at + 3);
+  r.session.text(runEvent(id, "stt-vad-end"), at + 4);
+  r.session.text(runEvent(id, "stt-end", R"({"stt_output":{"text":"What will the weather be tomorrow?"}})"), at + 10);
+  r.session.receive({epoch, StreamEvent::Kind::Ended, 0, 0, at + 11, false, {}, {}}, at + 11);
+  r.session.text(runEvent(id, "intent-start"), at + 12);
+  r.session.text(runEvent(id, "intent-progress", R"({"chat_log_delta":{"role":"assistant"}})"), at + 13);
+  r.session.text(runEvent(id, "intent-progress", R"({"chat_log_delta":{"content":"Tomorrow it will be"}})"), at + 14);
+}
+const std::string kStreaming = R"({"tts_start_streaming":true})";
+const std::string kAgentSaid =
+    R"({"intent_output":{"conversation_id":"c1","response":{"speech":{"plain":{"speech":"Tomorrow it will be )"
+    R"(sunny. Anything else?"}}},"continue_conversation":false},"processed_locally":false})";
+const std::string kSameAnswer =
+    R"({"tts_output":{"media_id":"m","token":"t.mp3","url":"/api/tts_proxy/t.mp3","mime_type":"audio/mpeg"}})";
+
+// Home Assistant begins to speak the agent's answer while the agent still writes it: the answer plays
+// from there on, and tts-end only confirms it.
+void anEarlyAnswerPlaysOnce() {
+  Rig r;
+  r.begin();
+  agentAnswerBegins(r, 2, 110);
+  check(r.session.questionEndedAt() == 114, "the question ended where Home Assistant heard its end");
+  check(r.spoken.empty() && r.session.state() == AssistSession::State::Processing && !r.session.answering() &&
+            r.session.shownState() == AssistSession::State::Processing,
+        "the agent's first words start nothing");
+  r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+  check(r.spoken.size() == 1 && r.spoken[0].early && r.spoken[0].target == "/api/tts_proxy/t.mp3" &&
+            r.spoken[0].mime == "audio/mpeg",
+        "the answer plays from where Home Assistant begins to speak it");
+  check(r.session.state() == AssistSession::State::Processing && r.session.answering(),
+        "while Home Assistant still processes");
+  check(r.session.shownState() == AssistSession::State::Speaking,
+        "and the clock reports that it speaks, in its API and over MQTT");
+  r.session.text(runEvent(2, "intent-progress", kStreaming), 201);
+  check(r.spoken.size() == 1, "once");
+  r.session.tick(120 + 30000);
+  check(r.session.answering() && r.session.lastError().empty(), "the time for an answer does not cut it off");
+  r.session.text(runEvent(2, "intent-end", kAgentSaid), 30200);
+  r.session.text(runEvent(2, "tts-start"), 30201);
+  r.session.text(runEvent(2, "tts-end", kSameAnswer), 30202);
+  check(r.spoken.size() == 1 && r.stops == 0 && r.session.state() == AssistSession::State::Speaking,
+        "tts-end names the answer that plays: it plays on and is not loaded again");
+  r.session.text(runEvent(2, "run-end"), 30203);
+  check(r.session.state() == AssistSession::State::Speaking, "it plays to its end");
+  r.session.playbackDone(true, 30300);
+  check(r.session.state() == AssistSession::State::Starting &&
+            r.sent.back().first.find(R"("conversation_id":"c1")") != std::string::npos,
+        "an answer with a question in it still listens again");
+  check(r.session.questionEndedAt() == -1, "a new question has not ended yet");
+}
+
+void anEarlyAnswerMayEndFirst() {
+  Rig r;
+  r.begin();
+  agentAnswerBegins(r, 2, 110);
+  r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+  r.session.playbackDone(true, 5000);
+  check(r.session.state() == AssistSession::State::Processing && r.session.lastError().empty(),
+        "a short answer may be over before Home Assistant is done");
+  r.session.text(runEvent(2, "intent-end",
+                          R"({"intent_output":{"conversation_id":"c1"},"processed_locally":false})"),
+                 5100);
+  r.session.text(runEvent(2, "tts-end", kSameAnswer), 5101);
+  check(r.spoken.size() == 1 && r.session.state() == AssistSession::State::Speaking, "tts-end plays nothing again");
+  r.session.text(runEvent(2, "run-end"), 5102);
+  check(r.session.ready(), "and the end of the run ends the request");
+}
+
+void anEarlyAnswerOnlyWhenItCan() {
+  {
+    Rig r;
+    r.takesEarly = false;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    check(r.spoken.empty() && r.session.state() == AssistSession::State::Processing && !r.session.answering() &&
+              r.session.lastError().empty(),
+          "a clock that declines it waits, without an error");
+    r.session.tick(120 + 30000 - 1);
+    r.session.text(runEvent(2, "intent-end", kAgentSaid), 30000);
+    r.session.text(runEvent(2, "tts-end", kSameAnswer), 30001);
+    check(r.spoken.size() == 1 && !r.spoken[0].early && r.spoken[0].mime == "audio/mpeg" &&
+              r.session.state() == AssistSession::State::Speaking,
+          "and plays the answer with tts-end, as before");
+  }
+  {
+    Rig r;
+    r.takesEarly = false;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    r.session.tick(120 + 30000);
+    check(r.session.lastError() == "timeout", "declined, the time for an answer counts as before");
+  }
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110, false);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    check(r.spoken.empty(), "an answer Home Assistant does not stream does not start early");
+  }
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    r.session.text(runEvent(2, "intent-end", kAgentSaid), 300);
+    r.session.text(runEvent(2, "tts-end", R"({"tts_output":{"url":"/api/tts_proxy/other.mp3"}})"), 301);
+    check(r.stops == 1 && r.spoken.size() == 2 && r.spoken[1].target == "/api/tts_proxy/other.mp3" &&
+              !r.spoken[1].early && r.spoken[1].mime.empty() && r.session.state() == AssistSession::State::Speaking,
+          "another answer at tts-end replaces the one that began");
+  }
+}
+
+void anEarlyAnswerStopsLikeAnyOther() {
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    r.session.playbackDone(false, 300);
+    check(r.session.lastError() == "playbackFailed" && !r.session.answering() && r.stops == 1,
+          "an answer that cannot play ends the request and stops the speaker");
+    r.session.text(runEvent(2, "tts-end", kSameAnswer), 301);
+    check(r.spoken.size() == 1, "and nothing of that run plays any more");
+  }
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    r.session.cancel();
+    check(r.stops == 1 && !r.session.answering(), "stopping the assistant stops the answer and its download");
+  }
+  {
+    Rig r;
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    r.session.text(runEvent(2, "error", R"({"code":"tts-failed"})"), 300);
+    check(r.stops == 1 && r.session.lastError() == "haError", "an error of Home Assistant stops it too");
+  }
+  {
+    Rig r;
+    r.begin();
+    answer(r, 2, 110, false);
+    check(r.session.questionEndedAt() == 114, "a recording the clock ends ends the question");
+  }
+}
+
 int main() {
   {
     int64_t local = 0;
@@ -542,6 +748,7 @@ int main() {
   }
   assistantSetting();
   wakeCutoffSetting();
+  earlyAnswerSetting();
   savedFilesKeepTheirMeaning();
   enabledFollowsTheAssistant();
   aBlockingReasonOutlivesTheRetry();
@@ -553,6 +760,10 @@ int main() {
   aLocalAnswerWithAQuestionListensAgain();
   asksHomeAssistantToCleanTheAudio();
   sendsWhatTheHubHeldBack();
+  anEarlyAnswerPlaysOnce();
+  anEarlyAnswerMayEndFirst();
+  anEarlyAnswerOnlyWhenItCan();
+  anEarlyAnswerStopsLikeAnyOther();
   {
     Rig r;
     r.begin();
