@@ -355,7 +355,9 @@ void LinuxRuntime::composeScriptServices() {
   scriptServices_.instructionLimit = target_->scriptInstructionLimit;
   voice_.emplace(tc002::voice::VoiceStack::Setup{[this](std::string message) { return link_.send(std::move(message)); },
                                                  supervised, speaker_.get(), o_.wakeWord,
-                                                 (privateRoot() / "voice-private").string()});
+                                                 (privateRoot() / "voice-private").string(),
+                                                 (privateRoot() / "wake-word").string(),
+                                                 target_->uploadReserveBytes});
   oauthVault_.emplace((privateRoot() / "script-private").string());
   oauthService_.emplace(
       *oauthVault_, [this](const oauth::HttpCall& call) { return oauthTransport_(call); },
