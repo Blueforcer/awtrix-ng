@@ -38,6 +38,8 @@ const FIELDS={
  'scroll.holdMs':F('text','slider','Pause','Before scrolling starts and at each bounce.',{min:0,max:5000,step:100,unit:'ms'}),
  overlay:F('overlay','select','Overlay','Not linked to real weather.',{opt:[['','None']].concat(OVERLAYS.map(o=>[o,o[0].toUpperCase()+o.slice(1)]))}),
  overlaySpeed:F('overlay','slider','Overlay speed','100 % = normal speed.',{min:10,max:200,step:5,unit:'%'}),
+ overlayPalette:F('overlay','palettepick',t('overlayPalette'),t('overlayPaletteH')),
+ overlayBlend:F('overlay','toggle',t('overlayBlend'),t('overlayBlendH'),{showIf:'overlayPalette'}),
  saturation:F('color','slider','Saturation','0 % = grayscale.',{min:0,max:100,unit:'%'}),
  gamma:F('color','number','Gamma','Higher = darker mid-tones.',{min:1,max:3,step:0.1}),
  colorCorrection:F('color','color','Color correction','Fixes a color cast. White = off.'),

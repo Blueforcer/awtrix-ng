@@ -1,6 +1,16 @@
+function overlayPaletteFrom(palette){
+  if(!palette)return null;
+  if(!Array.isArray(palette))return palette;
+  const norm=a=>a.map(h=>String(h).replace(/^#/,'').toUpperCase()).join(' ');
+  const hit=PAL_BUILTIN.find(p=>norm(p[1].split(' '))===norm(palette));
+  return hit?hit[0]:palette.slice();
+}
 function mergeDisplayData(settings,display){
+  const os=display.overlaySettings||{};
   const data={...settings,power:!!display.power,overlay:display.overlay||'',
-    overlaySpeed:Math.round(((display.overlaySettings||{}).speed??1)*100)};
+    overlaySpeed:Math.round((os.speed??1)*100),
+    overlayPalette:overlayPaletteFrom(os.palette??null),
+    overlayBlend:os.blend??true};
   for(const n of NESTED){
     for(const[k,v]of Object.entries(data[n]||{}))data[n+'.'+k]=v;
     delete data[n];
@@ -9,36 +19,53 @@ function mergeDisplayData(settings,display){
   return data;
 }
 async function viewDisplay(view){
-  let data;
+  let data,paletteNames=null;
   try{
     if(!S.transitions.length||!S.aud){
       const caps=(await api('/api/v1/capabilities')).data||{};
       if(!S.transitions.length)S.transitions=caps.transitions||[];
       if(!S.aud)readAudioCaps(caps);
+      if(caps.palettes)paletteNames=caps.palettes;
     }
+    paletteNames=paletteNames||S.caps?.palettes||null;
     data=mergeDisplayData((await api('/api/v1/settings')).data,(await api('/api/v1/display')).data);
   }catch(e){view.append(el('div',{class:'card wide'},t('neterr')));return;}
   FIELDS.autoBrightness.g=hasLight()?'bright':'hidden';
   FIELDS.brightness.h=hasLight()?BRI_H:'';
+  FIELDS.overlayPalette.list=paletteNames&&paletteNames.length?paletteNames:PAL_BUILTIN.map(p=>p[0]);
   //linux:begin
   FIELDS.enlargeApps.g=S.enlargeApps?'text':'hidden';
   //linux:end
+  let dispFields=null;
   const page=settingsPage(view,async(payload)=>{
     const disp={},set={};
+    let overlayCleared=false;
     for(const[k,v]of Object.entries(payload)){
       if(k==='power')disp.power=v;
-      else if(k==='overlay')disp.overlay=v===''?null:v;
-      else if(k==='overlaySpeed')disp.overlaySettings={speed:v/100};
+      else if(k==='overlay'){disp.overlay=v===''?null:v;overlayCleared=v==='';}
+      else if(k==='overlaySpeed'||k==='overlayPalette'||k==='overlayBlend'){}
       else{
         const n=NESTED.find(p=>k.startsWith(p+'.'));
         if(n)(set[n]||(set[n]={}))[k.slice(n.length+1)]=v;
         else set[k]=(k in NULLABLE&&v===NULLABLE[k])?null:v;
       }
     }
+    // The firmware replaces overlaySettings wholesale, so a partial object
+    // would clear the palette and reset blend. Always send all three, read
+    // from the fields so untouched values keep what was loaded. Clearing the
+    // overlay itself resets it there, so send no overlaySettings with it.
+    const anyOverlaySettings=['overlaySpeed','overlayPalette','overlayBlend'].some(k=>k in payload);
+    if(!overlayCleared&&(anyOverlaySettings||'overlay'in payload)){
+      const f=dispFields||{};
+      const speed=f.overlaySpeed?f.overlaySpeed.get():(payload.overlaySpeed??data.overlaySpeed);
+      const palette=f.overlayPalette?f.overlayPalette.get():(payload.overlayPalette??data.overlayPalette);
+      const blend=f.overlayBlend?f.overlayBlend.get():(payload.overlayBlend??data.overlayBlend);
+      disp.overlaySettings={speed:speed/100,palette:palette||null,blend:blend!==false};
+    }
     if(Object.keys(set).length)await req('PATCH','/api/v1/settings',set);
     if(Object.keys(disp).length)await req('PATCH','/api/v1/display',disp);
   },async()=>{});
-  renderSettingsInto(page,data,FIELDS,SET_GROUPS);
+  dispFields=renderSettingsInto(page,data,FIELDS,SET_GROUPS);
   advancedSection(page,data,FIELDS,[...SOUND_KEYS,...Object.keys(APPF),'weekdayBar','dateWeekdayBar']);
 }
 async function viewSystem(view){

@@ -104,6 +104,9 @@ function makeStore() {
     settings: { volume: 60, radioVolume: 80, appVolume: 100, alertVolume: 100 },
     // What GET /api/v1/display answers, for the display settings page.
     display: { power: true, overlay: null, overlaySettings: { speed: 1 } },
+    // Last PATCH /api/v1/display body; store.display is updated with firmware
+    // replace semantics (overlaySettings wholesale, overlay:null resets first).
+    displayPatch: null,
     // dir -> Map(name -> size), the file API's flash view.
     files: { '/ICONS': new Map(), '/MP3': new Map() },
     // A script's own sounds, /SCRIPTS/<script>/<sound>.mp3: script -> Map(file -> {size, sha256, data}).
@@ -251,6 +254,22 @@ function mockFetch(store, netlog, win) {
     if (p === '/api/v1/system') return resp(store.system);
     if (p === '/api/v1/display/screen' && store.screen) return resp(store.screen);
     if (p === '/api/v1/display' && method === 'GET') return resp(store.display);
+    if (p === '/api/v1/display' && method === 'PATCH') {
+      const body = JSON.parse(opts.body || '{}');
+      store.displayPatch = body;
+      if ('power' in body) store.display.power = body.power;
+      if ('overlay' in body) {
+        store.display.overlay = body.overlay;
+        if (!body.overlay) store.display.overlaySettings = { speed: 1, palette: null, blend: true };
+      }
+      if ('overlaySettings' in body) {
+        const os = body.overlaySettings || {};
+        const speed = Math.min(10, Math.max(0.1, os.speed ?? 1));
+        store.display.overlaySettings = {
+          speed, palette: os.palette ?? null, blend: os.blend !== undefined ? os.blend : true };
+      }
+      return resp({ ok: true });
+    }
     if (p === '/api/v1/settings' && method === 'GET') return resp(store.settings);
     if (p === '/api/v1/settings' && method === 'PATCH') {
       store.settingsPatch = JSON.parse(opts.body || '{}');
