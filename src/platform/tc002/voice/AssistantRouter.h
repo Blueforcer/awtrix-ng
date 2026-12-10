@@ -38,7 +38,9 @@ class AssistantRouter {
     virtual bool ready() const = 0;
     virtual bool busy() const = 0;
     virtual bool starting() const = 0;
-    virtual bool begin(int64_t now) = 0;
+    // from is where the request began in the microphone stream: Voice sends Home Assistant the
+    // audio from there, as far as the hub still holds it.
+    virtual bool begin(int64_t now, MicrophoneMark from) = 0;
   };
 
   class Module {
@@ -125,7 +127,7 @@ class AssistantRouter {
   bool answers(const std::string& app) const;
   bool startable(const std::string& app) const;
   bool startFrom(VoiceTrigger trigger, MicrophoneMark mark, int64_t now);
-  bool startHomeAssistant(int64_t now);
+  bool startHomeAssistant(MicrophoneMark mark, int64_t now);
   bool startApp(const std::string& app, VoiceTrigger trigger, MicrophoneMark mark, int64_t now);
   void tickInteraction(int64_t now);
   bool holdsMicrophone() const;

@@ -75,6 +75,7 @@ struct FakeVoice final : AssistantRouter::Voice {
   WakeSensitivity sensitivity = WakeSensitivity::Normal;
   std::optional<float> cutoff;
   unsigned begins = 0;
+  MicrophoneMark from;
   WakeSensitivity wakeSensitivity() const override { return sensitivity; }
   std::optional<float> wakeCutoff() const override { return cutoff; }
   bool off() const override { return assistantOff; }
@@ -84,8 +85,9 @@ struct FakeVoice final : AssistantRouter::Voice {
   bool ready() const override { return isReady; }
   bool busy() const override { return isBusy; }
   bool starting() const override { return isStarting; }
-  bool begin(int64_t) override {
+  bool begin(int64_t, MicrophoneMark mark) override {
     ++begins;
+    from = mark;
     return true;
   }
 };
@@ -509,7 +511,9 @@ void homeAssistantIgnoresLocalSpeech() {
   rig.voice.homeAssistantChosen = true;
   rig.voice.isReady = true;
   rig.speaking = true;
+  const MicrophoneMark api = rig.hub.mark();
   check(rig.start(VoiceTrigger::Api) && rig.voice.begins == 1, "Home Assistant Voice starts as it always did");
+  check(same(rig.voice.from, api), "from the moment it was asked to");
 }
 
 void aSessionKeepsTheInteraction() {
@@ -685,6 +689,9 @@ void aLostMicrophoneComesBack(const fs::path& model) {
         "after its back-off it takes the microphone again");
   rig.framesUntil([&rig] { return rig.voice.begins != 0; }, kWakeWithinMs);
   check(rig.voice.begins == 1, "and hears the wake word again");
+  const MicrophoneMark now = rig.hub.mark();
+  check(rig.voice.from.epoch == now.epoch && rig.voice.from.sample > 0 && rig.voice.from.sample <= now.sample,
+        "Home Assistant gets the sample where the word was heard, so what follows it goes along");
   rig.hub.receive(rig.daemon.end("MCU microphone acquisition error", rig.now), rig.now);
   const unsigned probes = count(rig.wakeSent, StreamControl::Probe);
   rig.voice.wakeWordOn = false;

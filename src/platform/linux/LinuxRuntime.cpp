@@ -355,7 +355,9 @@ void LinuxRuntime::composeScriptServices() {
   scriptServices_.instructionLimit = target_->scriptInstructionLimit;
   voice_.emplace(tc002::voice::VoiceStack::Setup{[this](std::string message) { return link_.send(std::move(message)); },
                                                  supervised, speaker_.get(), o_.wakeWord,
-                                                 (privateRoot() / "voice-private").string()});
+                                                 (privateRoot() / "voice-private").string(),
+                                                 (privateRoot() / "wake-word").string(),
+                                                 target_->uploadReserveBytes});
   oauthVault_.emplace((privateRoot() / "script-private").string());
   oauthService_.emplace(
       *oauthVault_, [this](const oauth::HttpCall& call) { return oauthTransport_(call); },
@@ -620,7 +622,10 @@ void LinuxRuntime::bindPlatformCommands() {
     });
   }
   if (o_.supervised) mqttEntities_.push_back(kChargingEntity);
-  if (voice_->available()) mqttEntities_.push_back(tc002::voice::kStartButton);
+  if (voice_->available()) {
+    mqttEntities_.push_back(tc002::voice::kStartButton);
+    mqttEntities_.push_back(tc002::voice::kStateSensor);
+  }
   mqtt_.setPlatformCommands([this](const std::string& topic, const std::string&, std::string& result) {
     return voice_->available() && tc002::voice::handleMqtt(topic, [this] {
       return voice_->start(tc002::voice::VoiceTrigger::Mqtt);

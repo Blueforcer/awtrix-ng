@@ -78,6 +78,7 @@
 #include "platform/tc002/runtime/Tc002Target.h"
 #include "platform/tc002/runtime/Tc002Update.h"
 #include "platform/tc002/speech/VoicePacks.h"
+#include "platform/tc002/voice/VoiceMqtt.h"
 #include "platform/tc002/voice/VoiceStack.h"
 #include "system/MonotonicClock.h"
 #include "transport/mqtt/MqttService.h"
@@ -261,6 +262,7 @@ class LinuxRuntime {
   std::unique_ptr<Tc002BootIntro> intro_;
   ha::KnobEvents knobEvents_;
   std::vector<ha::Entity> mqttEntities_;
+  tc002::voice::StateReport voiceState_;
   SettingsSaver settingsSaver_;
   int64_t nextFrame_ = 0;
   bool displayFailed_ = false;
