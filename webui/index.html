@@ -1003,6 +1003,12 @@ const STR={
   upload:'Upload',uploaded:'uploaded',
   neterr:'Clock not reachable',power:'Power',brightness:'Brightness',prevapp:'Previous app',nextapp:'Next app',rotpause:'Pause app rotation',rotplay:'Resume app rotation',
   dismiss:'Dismiss notification',dismissed:'Notification dismissed',
+  mood:'Mood light',moodH:'Fills the whole display with one color.',
+  moodOn:'On',moodOnH:'Switching off turns the mood light off.',
+  moodSrc:'Color or kelvin',moodSrcH:'Choose one. If both reach the clock, kelvin wins, so this page sends only the one you choose.',
+  moodColor:'Color',moodKelvin:'Kelvin',moodKelvinH:'1000 to 40000 K. The clock does not report the current kelvin, so this field shows 2700 when the page loads and cannot show a kelvin set elsewhere.',
+  moodBri:'Mood-light brightness',moodBriH:'0 to 255. Kept inside this range here, because the clock wraps larger values instead of refusing them.',
+  moodSaveH:'Save switches the mood light on with the values above.',
   snap:'Save screenshot',rec:'Record GIF',recstop:'Stop and save GIF',
   livepre:'Live preview',version:'Version',host:'Hostname',ip:'IP address',mac:'MAC address',wifi:'Wi-Fi',uptime:'Uptime',ram:'Free memory',psram:'PSRAM',
   psramnone:'none',
@@ -2298,6 +2304,102 @@ function viewDash(view){
     try{await req('PATCH','/api/v1/display',{power:powerSw.input.checked});}catch(e){toastErr(e);}
   });
   powerSw.input.setAttribute('aria-label',t('power'));
+  // Mood light: one color on the whole display, applied at once like the
+  // power switch above. GET /api/v1/display reports its color and brightness
+  // but never the kelvin it was set with, so the kelvin field only holds what
+  // this page sent or the user typed. Every PUT sends the full brightness
+  // from the slider (seeded from that report) plus exactly one of color or
+  // kelvin, because the firmware lets kelvin win when both arrive and keeps
+  // any field a PUT leaves out.
+  let moodOn=false;
+  const moodBody=()=>{
+    const brightness=clamp(Math.round(Number(moodBri.value))||0,0,255);
+    if(moodKelvinRadio.checked){
+      const raw=Number(kelvinNum.value);
+      return{kelvin:clamp(Math.round(Number.isFinite(raw)?raw:Number(kelvinRange.value)),1000,40000),brightness};
+    }
+    return{color:moodPick.get(),brightness};
+  };
+  const applyMood=async()=>{
+    await req('PUT','/api/v1/display/moodlight',moodBody());
+    moodOn=true;moodSw.input.checked=true;
+  };
+  const moodSw=mkSwitch(false,async()=>{
+    if(moodSw.input.checked){
+      try{await applyMood();}
+      catch(e){moodSw.input.checked=moodOn;toastErr(e);}
+    }else{
+      try{await req('DELETE','/api/v1/display/moodlight');moodOn=false;}
+      catch(e){moodSw.input.checked=moodOn;toastErr(e);}
+    }
+  });
+  moodSw.input.setAttribute('aria-label',t('moodOn'));
+  const moodColorRadio=el('input',{type:'radio',name:'moodSource',value:'color',checked:true});
+  const moodKelvinRadio=el('input',{type:'radio',name:'moodSource',value:'kelvin'});
+  const moodPick=colorPick('#FFFFFF');
+  moodPick.input.setAttribute('aria-label',t('moodColor'));
+  const kelvinRange=el('input',{type:'range',min:1000,max:40000,step:100,value:2700,'aria-label':t('moodKelvin')});
+  const kelvinNum=el('input',{type:'number',min:1000,max:40000,step:100,value:2700,'aria-label':t('moodKelvin')});
+  const kelvinVal=el('span',{class:'val'},'2700');
+  const paintKelvin=v=>kelvinVal.replaceChildren(String(v));
+  kelvinRange.addEventListener('input',()=>{
+    kelvinNum.value=kelvinRange.value;paintKelvin(kelvinRange.value);
+  });
+  const syncKelvinNum=()=>{
+    const raw=Number(kelvinNum.value);
+    if(!Number.isFinite(raw))return;
+    const v=clamp(Math.round(raw),1000,40000);
+    kelvinRange.value=v;paintKelvin(v);
+  };
+  kelvinNum.addEventListener('input',syncKelvinNum);
+  kelvinNum.addEventListener('change',()=>{
+    const raw=Number(kelvinNum.value);
+    kelvinNum.value=Number.isFinite(raw)?clamp(Math.round(raw),1000,40000):kelvinRange.value;
+    syncKelvinNum();
+  });
+  const moodBri=el('input',{type:'range',min:0,max:255,value:120,'aria-label':t('moodBri')});
+  const moodBriVal=el('span',{class:'val'},'120');
+  moodBri.addEventListener('input',()=>{
+    const v=clamp(Math.round(Number(moodBri.value))||0,0,255);
+    moodBri.value=v;moodBriVal.replaceChildren(String(v));
+  });
+  const paintMoodSource=()=>{
+    const kelvin=moodKelvinRadio.checked;
+    moodPick.input.disabled=kelvin;
+    moodPick.node.classList.toggle('inherited',kelvin);
+    kelvinRange.disabled=!kelvin;kelvinNum.disabled=!kelvin;
+  };
+  moodColorRadio.addEventListener('change',paintMoodSource);
+  moodKelvinRadio.addEventListener('change',paintMoodSource);
+  paintMoodSource();
+  const moodSave=el('button',{class:'pri'},t('save'));
+  moodSave.addEventListener('click',async()=>{
+    moodSave.disabled=true;
+    try{await applyMood();toast(t('saved'));}
+    catch(e){moodSw.input.checked=moodOn;toastErr(e);}
+    moodSave.disabled=false;
+  });
+  const paintMood=m=>{
+    moodOn=!!m;
+    moodSw.input.checked=moodOn;
+    if(!m)return;
+    if([moodPick.input,kelvinRange,kelvinNum,moodBri].includes(document.activeElement))return;
+    if(m.color)moodPick.set(m.color);
+    const b=clamp(Math.round(Number(m.brightness))||0,0,255);
+    moodBri.value=b;moodBriVal.replaceChildren(String(b));
+  };
+  api('/api/v1/display').then(({data})=>paintMood(data&&data.moodlight)).catch(()=>{});
+  const moodNode=el('section',{class:'section wide',id:'moodlight'},
+    el('header',null,el('h2',null,t('mood')),el('div',{class:'ghelp'},t('moodH'))),
+    el('div',{class:'rows'},
+      actionRow(t('moodOn'),t('moodOnH'),[moodSw.node]),
+      actionRow(t('moodSrc'),t('moodSrcH'),[
+        el('label',{class:'row'},moodColorRadio,el('span',null,t('moodColor'))),
+        el('label',{class:'row'},moodKelvinRadio,el('span',null,t('moodKelvin')))]),
+      actionRow(t('moodColor'),null,[moodPick.node]),
+      actionRow(t('moodKelvin'),t('moodKelvinH'),[kelvinRange,kelvinNum,kelvinVal]),
+      actionRow(t('moodBri'),t('moodBriH'),[moodBri,moodBriVal]),
+      actionRow(t('save'),t('moodSaveH'),[moodSave])));
   const iconBtn=(ic,lbl,fn)=>{
     const b=el('button',{class:'icon',title:lbl,'aria-label':lbl});
     b.append(icon(ic));b.addEventListener('click',fn);return b;
@@ -2355,6 +2457,7 @@ function viewDash(view){
         try{await req('DELETE','/api/v1/notifications/active');toast(t('dismissed'));}
         catch(e){toastErr(e);}}),
       snapBtn,recBtn,nativeBtn)));
+  view.append(moodNode);
   pollScreen((px,{width:W,height:H})=>{
     if(W!==pw||H!==ph){cv.width=W*SC;cv.height=H*SC;cv.style.aspectRatio=W+'/'+H;pw=W;ph=H;}
     shot=px;
@@ -2388,6 +2491,8 @@ function viewDash(view){
     powerSw.input.checked=!!data.matrixPower;
     if(document.activeElement!==bri){bri.value=data.brightness;briVal.replaceChildren(String(data.brightness));}
     renderVitals(data);
+    try{paintMood((await api('/api/v1/display',{timeout:4000})).data.moodlight);}
+    catch(e){}
   },2000);
 }
 function cfgDef(f,builtin){

@@ -75,6 +75,19 @@ dashboard or any other web page.
 | **●** | Records an animated GIF. Press again to stop and save |
 | **1:1** | Saves PNG and GIF at one pixel per LED, for sharing in the AWTRIX Hub |
 
+### Mood light
+
+The **Mood light** section under the preview fills the whole display with one color.
+Switch **On** to turn it on. Switch it off to go back to the apps.
+
+Choose **Color** or **Kelvin** as the source. The page sends only the one you choose.
+Kelvin goes from 1000 to 40000. The clock does not report the kelvin it was set with.
+The kelvin field therefore shows 2700 when the page loads. It cannot show a kelvin
+set elsewhere.
+
+**Mood-light brightness** goes from 0 to 255. Press **Save** to switch the mood
+light on with the values shown. Press **Save** while it is on to apply changed values.
+
 ### Save a screenshot or GIF
 
 1. Press **↓** for a still picture, or **●** to start a recording. The button turns red while it
