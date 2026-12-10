@@ -5,7 +5,7 @@ only: [tc002]
 # TC002 wake word
 
 The TC002 can start its voice assistant, [Home Assistant Voice](ha-voice.md) or an app that uses
-the [voice module](voice-module.md), when it hears "Hey AWTRIX". The clock
+the [voice module](voice-module.md), when it hears "Hey AWTRIX" or a word its owner uploaded. The clock
 detects the word itself: it runs a [microWakeWord](https://github.com/kahrendt/microWakeWord) v2
 streaming model on the continuous microphone stream ([Continuous microphone audio](audio-gate.md)),
 and nothing leaves the clock before a detection. The code is in
@@ -58,6 +58,23 @@ the file cannot be used by then, it writes that to the log and tries again every
 To ship another model, replace both files with the trainer's `model.tflite` and `custom.json` under
 these names. The bundle tools accept the two files only together.
 
+### An uploaded word
+
+`WakeWords` keeps one model the owner uploaded in place of the release's, through
+[`/api/v1/voice/wake-word`](../../reference/http.md#get-apiv1voicewake-word). It checks an upload as
+the listener would, in memory: `parseModelSettings`, then `WakeDetector` `load` and `configure`. A
+`SHA256` in the settings must be the model's. It keeps the pair as `wake.tflite` and `wake.json` in
+`wake-word/` beside the data directory, so that updates keep it and only a factory reset removes it.
+`wake.json` takes the release's form: `DisplayName`, `probability_cutoff`, `sliding_window_size`,
+`SizeBytes` and `SHA256`. The model is written first, the settings last, both atomically. At boot a
+pair whose digest does not match, or that cannot be read or used, gives way to the release's model,
+and the route's `error` says why. So does an upload the listener then cannot open.
+
+`WakeListener::useModel` hands a new model to the listener. From its next tick, the stream under way
+stops, detections not yet reported are dropped, and once the worker has drained its blocks the old
+model goes. The next stream reads the new one, without the back-off of a model that failed before.
+`GET /api/v1/voice` names the word in `wakeWordName` and says `wakeWordUploaded`.
+
 ## Sensitivity
 
 `wakeSensitivity` (`low`, `normal`, `high`, default `normal`) sets the cutoff the window uses.
@@ -90,7 +107,8 @@ the window's threshold: the window, the warm-up and the cooloff go on. A model l
 - The listener streams while the wake word is on and the assistant is there
   (`AssistantRouter::listening`, reported as `wakeListening`):
   - With `off` as the assistant: never.
-  - With Home Assistant as the assistant: while Voice is connected and idle.
+  - With Home Assistant as the assistant: while Voice is connected and idle, and with
+    `wakeInterrupts` on (the default) also while Voice handles a request.
   - With an app: while that app is installed with `@needs voice`, switched on and neither a module
     nor headless.
 
@@ -98,18 +116,27 @@ the window's threshold: the window, the warm-up and the cooloff go on. A model l
   [microphone hub](microphone.md#microphone-hub), which shares the stream with Voice and the voice
   module. Its epochs and sample positions are its own.
 - It reports a detection only while the assistant could start, the same check as for the knob's
-  hold. Otherwise it is muted: while a script records or plays, while a trigger waits for its app,
-  while the app has a transfer or result of the [voice module](voice-module.md) outstanding, and with
-  an app as the assistant while the clock speaks. A muted listener keeps its stream and its detector running, so "Hey AWTRIX" right after an answer
+  hold, or while Home Assistant's answer may be stopped (`AssistantRouter::interruptible`: Voice is
+  `Processing` or `Speaking` with `wakeInterrupts` on, and no script records or plays). Otherwise it
+  is muted: while a script records or plays, while a trigger waits for its app, while the app has a
+  transfer or result of the [voice module](voice-module.md) outstanding, with Home Assistant while a
+  request starts, listens or shows its error, and with an app as the assistant while the clock speaks. A muted listener keeps its stream and its detector running, so "Hey AWTRIX" right after an answer
   needs no new stream and no warm-up. A detection in audio that arrived while it was muted is
   dropped, and its cool-off still runs, so the clock's own voice does not start the assistant.
 - A detection starts the assistant the Voice settings name, as the knob's 500 ms hold does
-  (`AssistantRouter::start`). For Home Assistant, Voice's overlay appears at once. Voice is then busy, so
-  the listener stops its stream, and the hub keeps the stream open until Voice's capture joins it.
+  (`AssistantRouter::start`). For Home Assistant, Voice's overlay appears at once. Voice is then busy.
+  With `wakeInterrupts` off the listener stops its stream, and the hub keeps the stream open until
+  Voice's capture joins it. With it on the listener keeps its stream, muted until Home Assistant
+  thinks or speaks.
   For an app, the detection's position in the stream (`markOf`) becomes the start of the app's
   recording, and the hub keeps the stream and its last second while the app opens
   ([A trigger](voice-module.md#a-trigger)). Listening resumes when Voice is done, and reports resume
   once the app holds nothing.
+- A detection while Home Assistant thinks or speaks stops the answer and starts a new request from
+  the detection's mark in the same conversation (`Voice::interrupt`, see
+  [Home Assistant voice](ha-voice.md#operation)). The answer plays next to the microphone and
+  nothing cancels its echo, so an answer that sounds like the wake word can stop itself.
+  `wakeInterrupts: false` keeps the listener away from requests.
 - A detection that arrives after listening stopped being wanted is dropped.
 - It sends a keepalive every 150 ms through its `MicrophoneClient`
   ([microphone hub](microphone.md#microphone-hub)). The hub ends the listener's stream when
@@ -177,8 +204,11 @@ three sensitivity levels on a steady probability and on the reference signal, an
 `tests/tc002/arm/` runs the same test on Cortex-A7 under qemu-arm. `test_wake_listener.cpp` covers the
 settings file, the stream states, detections, muting, the stop while Voice is busy, restarts, gaps,
 the model leaving memory while the setting is off, a level that applies at once and to a model
-loaded again, a cutoff of its own, the lost microphone and the back-off that starts over when
-listening is wanted again. `test_assist_session.cpp` covers the `wakeWord`, `wakeSensitivity` and
+loaded again, a cutoff of its own, a change of model while it listens or while it is off, the lost
+microphone and the back-off that starts over when listening is wanted again.
+`test_wake_words.cpp` covers uploads in both settings forms, every refusal, the own-page rule,
+removal, damaged pairs at boot, writes that fail and the factory reset.
+`test_assist_session.cpp` covers the `wakeWord`, `wakeSensitivity` and
 `wakeCutoff` settings. `test_endpointer.cpp` covers the endpointer's decisions on exact voice patterns
 and the model on speech of the English voice pack, a pause within a sentence and room noise, also on qemu-arm. No
 test prints arena sizes or run times.

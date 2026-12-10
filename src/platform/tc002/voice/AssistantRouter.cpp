@@ -48,11 +48,17 @@ void AssistantRouter::tick(int64_t now, bool knob) {
   parts_.microphone.hold(holdsMicrophone());
   if (!parts_.wake) return;
   using Listen = wake::WakeListener::Listen;
-  const Listen listen = !listening() ? Listen::Off : ready ? Listen::On : Listen::Muted;
+  const bool interruptible = this->interruptible();
+  const Listen listen = !listening() ? Listen::Off : ready || interruptible ? Listen::On : Listen::Muted;
   parts_.wake->setSensitivity(parts_.voice.wakeSensitivity());
   parts_.wake->setCutoff(parts_.voice.wakeCutoff());
-  if (const auto heard = parts_.wake->tick(now, listen))
-    startFrom(VoiceTrigger::Wake, parts_.wakeMicrophone.markOf(heard->sample), now);
+  if (const auto heard = parts_.wake->tick(now, listen)) {
+    const MicrophoneMark mark = parts_.wakeMicrophone.markOf(heard->sample);
+    if (interruptible)
+      parts_.voice.interrupt(now, mark);
+    else
+      startFrom(VoiceTrigger::Wake, mark, now);
+  }
 }
 
 bool AssistantRouter::listening() const {
@@ -73,7 +79,10 @@ const char* AssistantRouter::appProblem() const {
 }
 
 bool AssistantRouter::present() const {
-  return parts_.voice.homeAssistant() ? parts_.voice.ready() : answers(parts_.voice.assistantApp());
+  const Voice& voice = parts_.voice;
+  if (!voice.homeAssistant()) return answers(voice.assistantApp());
+  // When the wake word may stop an answer, the listener stays through Home Assistant's requests.
+  return voice.ready() || (voice.wakeInterrupts() && voice.busy());
 }
 
 bool AssistantRouter::ready() const {
@@ -82,6 +91,10 @@ bool AssistantRouter::ready() const {
 
 bool AssistantRouter::homeAssistantReady() const {
   return parts_.voice.ready() && !parts_.module.busy();
+}
+
+bool AssistantRouter::interruptible() const {
+  return ports_.allowed() && parts_.voice.homeAssistant() && parts_.voice.interruptible() && !parts_.module.busy();
 }
 
 bool AssistantRouter::canBeAssistant(const std::string& app) const {
@@ -102,14 +115,14 @@ bool AssistantRouter::startable(const std::string& app) const {
 
 bool AssistantRouter::startFrom(VoiceTrigger trigger, MicrophoneMark mark, int64_t now) {
   if (!ports_.allowed() || parts_.voice.off()) return false;
-  if (parts_.voice.homeAssistant()) return startHomeAssistant(now);
+  if (parts_.voice.homeAssistant()) return startHomeAssistant(mark, now);
   return startApp(parts_.voice.assistantApp(), trigger, mark, now);
 }
 
-bool AssistantRouter::startHomeAssistant(int64_t now) {
+bool AssistantRouter::startHomeAssistant(MicrophoneMark mark, int64_t now) {
   if (!homeAssistantReady()) return false;
   ports_.dismissQuickSettings();
-  return parts_.voice.begin(now);
+  return parts_.voice.begin(now, mark);
 }
 
 bool AssistantRouter::startApp(const std::string& app, VoiceTrigger trigger, MicrophoneMark mark, int64_t now) {

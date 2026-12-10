@@ -25,6 +25,7 @@ class MqttService : private PlatformMqttCommands {
              net::IHostResolver& resolver, MqttSocket::Options transport = {});
   void tick();
   bool enabled() const { return link_.enabled(); }
+  bool online() const { return link_.online(); }
   void publish(const std::string& suffix, const std::string& payload, bool retained = false);
   // Publishes api::errorEvent() output on event/error; empty events are ignored.
   void publishError(const std::string& event);

@@ -469,6 +469,8 @@ To see every failure in one place, subscribe to [`<P>/event/error`](#eventerror)
 <!-- only tc002 -->
 | `<P>/state/buttons/knob` | `"1"` / `"0"` | no | on every push and release of the knob, and on connect |
 | `<P>/event/knob` | `{"turn":N}` | no | when the knob turns |
+| `<P>/state/voice` | `idle`, `listening`, `processing`, `responding` or `error`, plain string (not JSON) | **yes** | on every change of the voice assistant, and on connect |
+| `<P>/state/voice/exchange` | `{"question":…,"answer":…,"conversation_id":…,"local":bool}` | no | after each answer of the voice assistant, while `reportExchanges` is on |
 <!-- /only -->
 | `<P>/event/error` | `{"source":…,"request":…,"error":{…}}` | no | when a command over MQTT or HTTP is rejected |
 | `<P>/state/screen` | `{"width":W,"height":H,"pixels":[…]}` | no | only as the reply to `cmd/screen/get` |
@@ -514,6 +516,55 @@ It is not retained: a new subscriber only sees turns made after it subscribed.
 
 ```bash
 mosquitto_sub -h broker.local -t 'awtrixNG/event/knob' -v
+```
+
+### state/voice
+
+What the [voice assistant](../guides/voice.md) is doing, as a plain string. It is retained and sent
+at once when it changes, so an automation can quiet the room while the clock listens and bring it
+back afterwards.
+
+| Value | Meaning |
+|---|---|
+| `idle` | Nothing to do: waiting for the wake word or the knob, not connected, or a request failed earlier |
+| `listening` | From the wake word, the knob or `cmd/voice/start` until the recording ends; again while it listens for an answer to a question back, or for a new question after the wake word stopped an answer |
+| `processing` | The recording is done and the assistant works on the answer |
+| `responding` | The clock plays the answer |
+| `error` | The request failed and the clock shows it |
+
+A conversation with questions back goes from `responding` straight to `listening` again, without
+`idle` in between. So does an answer the wake word stops, from `processing` or `responding`. A short
+press of the knob that stops the answer goes to `idle`.
+
+```bash
+mosquitto_sub -h broker.local -t 'awtrixNG/state/voice' -v
+```
+
+### state/voice/exchange
+
+Each question and the answer Home Assistant gave, as text, for example for a log in Home Assistant.
+The clock sends it only while **Report questions and answers over MQTT** is on in the voice settings
+(`reportExchanges` in [`POST /api/v1/voice`](http.md#post-apiv1voice)). It is off by default,
+because anyone who can read the broker sees what was asked.
+
+```json
+{"question":"What's the weather tomorrow?","answer":"Sunny, up to 12 degrees.","conversation_id":"01JX4N0Q8M2V","local":false}
+```
+
+| Key | Meaning |
+|---|---|
+| `question` | What Home Assistant heard, as text |
+| `answer` | Home Assistant's answer as text, also when a tone confirmed the command instead |
+| `conversation_id` | The conversation it belongs to. A question back and its answer share it |
+| `local` | `true` when Home Assistant answered by itself, for example a command it carried out. `false` when a conversation agent such as an AI answered |
+
+Each exchange is sent once, as soon as Home Assistant has answered. A request stopped before that
+sends nothing. It is not retained, so the broker keeps none of them. While the clock cannot reach
+the broker, it sends only the latest exchange once it is back. An exchange from while the setting
+was off is never sent.
+
+```bash
+mosquitto_sub -h broker.local -t 'awtrixNG/state/voice/exchange' -v
 ```
 <!-- /only -->
 
@@ -595,6 +646,8 @@ not sent again.
 | `<P>/state/buttons/*` | no |
 <!-- only tc002 -->
 | `<P>/event/knob` | no |
+| `<P>/state/voice` | **yes** |
+| `<P>/state/voice/exchange` | no |
 <!-- /only -->
 | `<P>/event/error` | no |
 | `<P>/state/screen` | no |
@@ -724,6 +777,7 @@ These entities are created only when the hardware is there, so none of them stay
 | Knob | `binary_sensor` | `btnk` | `state/buttons/knob` | always |
 | Knob turn | `event` | `knob` | `event/knob`; event types `clockwise` / `counterclockwise`, attribute `steps` | always |
 | Assist | `button` | `assist` | `cmd/voice/start` | the voice assistant is available |
+| Assist state | `sensor` | `voice` | `state/voice`; `device_class: enum`, options `idle` / `listening` / `processing` / `responding` / `error` | the voice assistant is available |
 <!-- /only -->
 <!-- only esp32 -->
 | Volume | `number` | `vol` | `cmd/settings` → `volume`; 0–100, step 5, `%` | the clock has a sound output (buzzer or DFPlayer) |

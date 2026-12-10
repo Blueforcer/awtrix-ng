@@ -237,6 +237,7 @@ void MicrophoneHub::begin(int id, ConsumerState& consumer) {
     const uint32_t count = std::min<uint32_t>(back - done, kStreamBlockSamples);
     StreamEvent held;
     held.kind = StreamEvent::Kind::Audio;
+    held.fromHistory = true;
     held.firstSample = done;
     held.samples = history_.read(back - done, count);
     answer(id, consumer.epoch, std::move(held));

@@ -74,6 +74,8 @@ std::unique_ptr<PcmSource> Tc002AudioSink::openOneShot(const Request& request) {
   if (request.oneShot == Kind::Clip) return openClip(request.clip);
   if (request.oneShot == Kind::Song) return MixSource::songOnce(request.oneShotSong);
   const bool system = request.oneShot == Kind::System;
+  if (system && request.systemDownload)
+    return std::unique_ptr<PcmSource>(new LoadingMp3Source(request.systemDownload));
   const std::string path = system                   ? request.systemPath
                            : !request.mp3File.empty() ? request.mp3File
                                                       : host::hostPath(request.mp3Path);

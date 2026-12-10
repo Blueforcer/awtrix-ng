@@ -88,6 +88,7 @@ void Tc002AudioSink::reconcile(int64_t nowMs) {
       request.mp3File = request_.mp3File;
       request.systemPath = request_.systemPath;
       request.systemSkipFrames = request_.systemSkipFrames;
+      request.systemDownload = std::move(request_.systemDownload);
       request.clip = std::move(request_.clip);
       request.speech = std::move(request_.speech);
       request.speechVoice = std::move(request_.speechVoice);

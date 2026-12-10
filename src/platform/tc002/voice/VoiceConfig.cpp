@@ -52,6 +52,24 @@ bool cutoffField(const api::JsonReader& r, std::optional<double>& value) {
   value = cutoff;
   return true;
 }
+// Home Assistant's area ids: short and plain, kept in their order without repeats. Present, the list
+// replaces the one before; an empty list chooses no area.
+bool areasField(const api::JsonReader& r, std::vector<std::string>& areas) {
+  auto entries = api::memberValue(r, "confirmAreas");
+  if (!api::present(entries)) return true;
+  if (!entries.isArray() || !entries.enterArray()) return false;
+  std::vector<std::string> next;
+  while (entries.nextElement()) {
+    std::string id;
+    if (!entries.isString() || !entries.appendString(id) || id.empty() || id.size() > kMaxAreaIdBytes ||
+        !safe(id) || id.find('"') != id.npos)
+      return false;
+    if (std::find(next.begin(), next.end(), id) == next.end()) next.push_back(std::move(id));
+    if (next.size() > kMaxConfirmAreas || !entries.skipValue()) return false;
+  }
+  areas = std::move(next);
+  return true;
+}
 bool enabledField(const api::JsonReader& r, std::string& assistant) {
   const auto member = api::memberValue(r, "enabled");
   bool enabled = false;
@@ -72,6 +90,11 @@ std::string serialize(const Config& c, bool secret) {
   w.member("wakeWord", c.wakeWord).member("wakeSensitivity", wake::wakeSensitivityName(c.wakeSensitivity));
   if (c.wakeCutoff) w.member("wakeCutoff", *c.wakeCutoff);
   else w.memberNull("wakeCutoff");
+  w.member("wakeInterrupts", c.wakeInterrupts).member("earlyAnswer", c.earlyAnswer);
+  w.member("reportExchanges", c.reportExchanges);
+  w.member("confirm", confirmName(c.confirm)).key("confirmAreas").beginArray();
+  for (const std::string& area : c.confirmAreas) w.value(area);
+  w.endArray();
   w.member("assistant", c.assistant)
       .member("url", c.url)
       .member("pipeline", c.pipeline)
@@ -92,6 +115,12 @@ const char* applyConfig(std::string_view json, Config& c) {
   if (!stringField(r, "wakeSensitivity", sensitivity, 8) || !wake::parseWakeSensitivity(sensitivity, c.wakeSensitivity))
     return "wakeSensitivity";
   if (!cutoffField(r, c.wakeCutoff)) return "wakeCutoff";
+  if (!boolField(r, "wakeInterrupts", c.wakeInterrupts)) return "wakeInterrupts";
+  if (!boolField(r, "earlyAnswer", c.earlyAnswer)) return "earlyAnswer";
+  if (!boolField(r, "reportExchanges", c.reportExchanges)) return "reportExchanges";
+  std::string confirm{confirmName(c.confirm)};
+  if (!stringField(r, "confirm", confirm, 8) || !parseConfirm(confirm, c.confirm)) return "confirm";
+  if (!areasField(r, c.confirmAreas)) return "confirmAreas";
   if (!stringField(r, "assistant", c.assistant, 68) || !validAssistant(c.assistant)) return "assistant";
   if (!stringField(r, "url", c.url, 512)) return "url";
   if (!stringField(r, "token", c.token, 4096)) return "token";
@@ -111,6 +140,26 @@ const char* applyConfig(std::string_view json, Config& c) {
   return nullptr;
 }
 }  // namespace
+const char* confirmName(Confirm confirm) {
+  switch (confirm) {
+    case Confirm::Tone:
+      return "tone";
+    case Confirm::Areas:
+      return "areas";
+    case Confirm::Speech:
+      break;
+  }
+  return "speech";
+}
+bool parseConfirm(std::string_view text, Confirm& out) {
+  for (Confirm confirm : {Confirm::Speech, Confirm::Tone, Confirm::Areas}) {
+    if (text == confirmName(confirm)) {
+      out = confirm;
+      return true;
+    }
+  }
+  return false;
+}
 bool parseOrigin(std::string_view url, WebSocket::Endpoint& out) {
   const auto parsed = net::parseUrl(url);
   if (!parsed || url.size() > 512 || !safe(url) || parsed->userinfo || !parsed->originOnly())
@@ -152,6 +201,9 @@ bool onlyWakeChanged(const Config& before, const Config& after) {
   others.wakeWord = before.wakeWord;
   others.wakeSensitivity = before.wakeSensitivity;
   others.wakeCutoff = before.wakeCutoff;
+  others.wakeInterrupts = before.wakeInterrupts;
+  others.earlyAnswer = before.earlyAnswer;
+  others.reportExchanges = before.reportExchanges;
   const std::string saved = serialize(before, true);
   return saved == serialize(others, true) && saved != serialize(after, true);
 }

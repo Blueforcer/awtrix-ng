@@ -305,5 +305,141 @@ PcmSource::Read Mp3Source::next(const int16_t*& samples, std::size_t& frames) {
   return Read::Data;
 }
 
+namespace {
+// The bytes of a loading MP3 the source holds ahead of the decoder, and when it drops the ones it
+// decoded. Every frame fits many times.
+constexpr std::size_t kLoadingWindowBytes = 8 * 1024;
+constexpr std::size_t kLoadingCompactBytes = 4 * 1024;
+// As Mp3FileDecoder: no frame in this many bytes is no MP3, and after this much junk in one call a
+// clip that played already ends, so the audio thread stays responsive.
+constexpr std::size_t kLoadingScanCapBytes = 128 * 1024;
+constexpr std::size_t kLoadingScanPerCallBytes = 32 * 1024;
+}
+
+LoadingMp3Source::LoadingMp3Source(std::shared_ptr<const net::DownloadProgress> download)
+    : download_(std::move(download)), decoder_(new mp3::Decoder()), pcm_(mp3::kMaxPcmPerFrame) {
+  buf_.reserve(kLoadingWindowBytes + kLoadingCompactBytes);
+}
+
+// Takes what arrived since, up to a full window; false when the file cannot be read.
+bool LoadingMp3Source::refill(std::size_t total) {
+  if (consumed_ >= kLoadingCompactBytes) {
+    buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(consumed_));
+    consumed_ = 0;
+  }
+  while (read_ < total && buf_.size() - consumed_ < kLoadingWindowBytes) {
+    const std::size_t old = buf_.size();
+    const std::size_t want = std::min(kLoadingWindowBytes - (old - consumed_), total - read_);
+    buf_.resize(old + want);
+    const long n = download_->read(read_, buf_.data() + old, want);
+    if (n <= 0) {
+      buf_.resize(old);
+      return false;
+    }
+    buf_.resize(old + static_cast<std::size_t>(n));
+    read_ += static_cast<std::size_t>(n);
+  }
+  return true;
+}
+
+// Steps over ID3v2 tags ahead of the audio, each with its optional footer; false while one is still
+// arriving.
+bool LoadingMp3Source::skipTags(bool over) {
+  while (tags_) {
+    const std::size_t have = buf_.size() - consumed_;
+    if (skip_) {
+      const std::size_t n = std::min(skip_, have);
+      consumed_ += n;
+      skip_ -= n;
+      if (skip_) return false;
+      continue;
+    }
+    if (have < 10) {
+      if (!over) return false;
+      tags_ = false;
+      break;
+    }
+    const uint8_t* p = buf_.data() + consumed_;
+    if (std::memcmp(p, "ID3", 3) != 0 || ((p[6] | p[7] | p[8] | p[9]) & 0x80)) {
+      tags_ = false;
+      break;
+    }
+    skip_ = 10 + ((std::size_t(p[6]) << 21) | (std::size_t(p[7]) << 14) | (std::size_t(p[8]) << 7) | p[9]) +
+            ((p[5] & 0x10) ? 10 : 0);
+  }
+  return true;
+}
+
+// Whether wantMs_ of audio lie ahead of the decoder, at the bitrate of the first frame header. A
+// window of junk without one goes to the decoder, which steps over it.
+bool LoadingMp3Source::ahead(std::size_t total) {
+  const std::size_t have = buf_.size() - consumed_;
+  const uint8_t* data = buf_.data() + consumed_;
+  for (std::size_t from = 0, at = 0; !bitrateKbps_ && mp3::findSync(data, have, from, at); from = at + 1) {
+    mp3::FrameHeader header;
+    if (mp3::parseHeader(data + at, have - at, header) && mp3::isSupported(header) && header.bitrateKbps > 0)
+      bitrateKbps_ = header.bitrateKbps;
+  }
+  if (!bitrateKbps_) return have >= kLoadingWindowBytes;
+  const std::size_t left = total - (read_ - have);
+  return left * 8 >= static_cast<std::size_t>(bitrateKbps_) * wantMs_;
+}
+
+PcmSource::Read LoadingMp3Source::end(net::DownloadProgress::State state) const {
+  return state == net::DownloadProgress::State::Done && decoded_ ? Read::End : Read::Error;
+}
+
+PcmSource::Read LoadingMp3Source::next(const int16_t*& samples, std::size_t& frames) {
+  using State = net::DownloadProgress::State;
+  std::size_t scannedNow = 0;
+  for (;;) {
+    // The state first: once it says Done, bytes() counts the whole file.
+    const State state = download_->state();
+    const std::size_t total = download_->bytes();
+    const bool over = state != State::Loading;
+    if (!refill(total)) return Read::Error;
+    if (tags_ && !skipTags(over)) {
+      if (read_ < total) continue;
+      if (!over) return Read::Wait;
+      return end(state);
+    }
+    if (waiting_) {
+      if (!over && !ahead(total)) return Read::Wait;
+      waiting_ = false;
+    }
+    const std::size_t have = buf_.size() - consumed_;
+    const mp3::DecodeResult out =
+        have ? decoder_->decode(buf_.data() + consumed_, have, pcm_.data()) : mp3::DecodeResult{};
+    std::size_t skipped = out.bytesConsumed;
+    if (skipped == 0) {
+      // The frame here goes on past the bytes in. A full window holds any real frame: this header
+      // promises more than any has, step past it.
+      if (have < kLoadingWindowBytes) {
+        if (read_ < total) continue;
+        if (over) return end(state);
+        // Caught up with the download: wait until enough is in again, so it does not stutter.
+        waiting_ = true;
+        wantMs_ = decoded_ ? kRebufferMs : kPrerollMs;
+        return Read::Wait;
+      }
+      skipped = 1;
+    } else if (out.status == mp3::DecodeStatus::Ok) {
+      consumed_ += skipped;
+      if (out.samples <= 0 || out.channels < 1 || out.channels > 2) return Read::Error;
+      decoded_ = true;
+      rate_ = static_cast<uint32_t>(out.sampleRateHz);
+      channels_ = static_cast<uint8_t>(out.channels);
+      samples = pcm_.data();
+      frames = static_cast<std::size_t>(out.samples);
+      return Read::Data;
+    }
+    // A frame banked for the bit reservoir, a lost sync or a damaged frame: go on after it.
+    consumed_ += skipped;
+    scannedNow += skipped;
+    if (!decoded_ && (scanned_ += skipped) > kLoadingScanCapBytes) return Read::Error;
+    if (decoded_ && scannedNow > kLoadingScanPerCallBytes) return over ? end(state) : Read::Wait;
+  }
+}
+
 }
 }
