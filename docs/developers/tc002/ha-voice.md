@@ -48,14 +48,28 @@ MQTT and the API open the app instead ([A trigger](voice-module.md#a-trigger)).
   settings panel, stops competing playback and waits for the speaker's stop acknowledgement.
   Letting go afterwards ends nothing. A detected wake word starts a request the same way
   ([Wake word](wake-word.md)).
-- The Home Assistant house on the panel wakes up into a face. The user speaks when the house opens
+- The Home Assistant house on the panel wakes up into a face. With the wake word the question may
+  follow at once (see [Wake word](wake-word.md)); after a hold the user speaks when the house opens
   its mouth and the level bars appear. While the house smiles next to a row of dim dots, Home
   Assistant is preparing recognition and no microphone audio is captured yet.
+- The run request asks Home Assistant to clean the recording before speech detection and
+  transcription: `noise_suppression_level` 2 of 4 and `auto_gain_dbfs` 31 (`kNoiseSuppressionLevel`,
+  `kAutoGainDbfs`). The clock sends its microphone unprocessed. Home Assistant runs speex on it, and
+  the default `audio_processing` of a speech-to-text provider prefers both.
 - Home Assistant's voice activity detection ends the input: the run request sends no `no_vad`, and
   every stock speech-to-text provider sets `requires_external_vad`, so the pipeline's
   `VoiceCommandSegmenter` stops after 0.7 s of silence following speech, and after 15 s in any
   case. The microphone then stops and the request completes. A short press while Voice is busy ends
   the input at once (`endInput`), or cancels a request whose `stt-start` has not arrived.
+- After the answer the clock records again in the same conversation (`conversation_id`), without the
+  wake word, when `intent-end` reports `continue_conversation`, or when the spoken answer has a
+  question mark anywhere. Home Assistant sets `continue_conversation` only for an answer that ends
+  with a question mark, and an agent often asks in the middle. `processed_locally` does not count: a
+  sentence trigger that Home Assistant handles itself may ask back, or pass on what the agent asks.
+  Any other answer ends the conversation, so a television in the room does not reach the agent, and so
+  does a command Home Assistant handled itself ("light off").
+  The new recording stops after 5 s if nobody speaks (`kFollowUpQuietMs`); after 10 replies in a row
+  (`kMaxFollowUps`) the clock waits for the knob or the wake word again.
 - Turning the knob during an interaction changes neither brightness nor volume. Turning a pressed
   knob before activation cancels the pending hold.
 - A long press is consumed: its release never becomes a click. Another request needs a fresh press.
@@ -102,6 +116,22 @@ runtime's CA store (`--ca-file`, `tls/TlsTrust`), the store every HTTPS client u
 `net::FileDownload` (`platform/linux/net`) fetches the answer on another worker, at most 2 MiB
 within 15 s and without redirects; cancelling uses a duplicated socket descriptor and never waits
 for an HTTP client lock. MP3s played from a URL use the same downloader.
+
+**Answer while it loads.** With `earlyAnswer` on (the default), an MP3 answer plays while it loads.
+`FileDownload::progress()` hands out the file and how much of it is written; `LoadingMp3Source` reads
+it and plays as the sink's system one-shot. It starts once about 400 ms of audio is there, waits for
+1 s more after it runs dry (the mixer plays silence meanwhile) and ends once the download is done and
+every frame has played. A download that fails or stalls ends the sound as failed, and the session
+reports `playbackFailed`. When Home Assistant streams its speech (`tts_output.stream_response` at
+`run-start`, then `tts_start_streaming` in `intent-progress`), the session starts the answer from the
+`run-start` URL while it is still `Processing`; a `tts-end` with the same URL does not start it again.
+Home Assistant starts that speech once the agent has written more than 60 characters, or before a
+tool call, and the speech goes quiet while the tool runs. So the download of such an answer may stay
+quiet for 30 s, as long as the session waits for an answer, and take 60 s in all
+(`VoiceRuntime::waitFor`); any other answer keeps 5 s and 15 s. The overlay shows the answer
+only once it can be heard. While it plays, the API's `state` is `speaking` and MQTT says `responding`, also
+before `tts-end` (`AssistSession::shownState`). Other formats and `earlyAnswer: false` load the whole
+file first.
 
 **Timing.** The microphone starts only after Home Assistant's `stt-start`, with a 5 s deadline for
 Home Assistant and 1.5 s for the stream's start. A short press while Home Assistant is preparing
@@ -152,8 +182,8 @@ request keeps it. It goes with the next `begin`, after
 `AssistSession::kLastErrorMs` (five minutes) or with `cancel`. The web UI has a label and a fix for
 every code. `POST /api/v1/voice` saves the supplied
 fields (`assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`,
-`wakeCutoff`) and reconnects, unless only `wakeWord`, `wakeSensitivity` or `wakeCutoff` changed: that
-leaves the connection and a running request alone.
+`wakeCutoff`, `earlyAnswer`) and reconnects, unless only `wakeWord`, `wakeSensitivity`, `wakeCutoff` or
+`earlyAnswer` changed: that leaves the connection and a running request alone.
 
 `assistant` names who answers the knob, the wake word, MQTT and the API: `off` (the default), `ha` or
 `app:<name>`. It is the only stored state. `enabled` is not written to the file. Reading, it is true for

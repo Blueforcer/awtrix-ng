@@ -102,14 +102,14 @@ bool AssistantRouter::startable(const std::string& app) const {
 
 bool AssistantRouter::startFrom(VoiceTrigger trigger, MicrophoneMark mark, int64_t now) {
   if (!ports_.allowed() || parts_.voice.off()) return false;
-  if (parts_.voice.homeAssistant()) return startHomeAssistant(now);
+  if (parts_.voice.homeAssistant()) return startHomeAssistant(mark, now);
   return startApp(parts_.voice.assistantApp(), trigger, mark, now);
 }
 
-bool AssistantRouter::startHomeAssistant(int64_t now) {
+bool AssistantRouter::startHomeAssistant(MicrophoneMark mark, int64_t now) {
   if (!homeAssistantReady()) return false;
   ports_.dismissQuickSettings();
-  return parts_.voice.begin(now);
+  return parts_.voice.begin(now, mark);
 }
 
 bool AssistantRouter::startApp(const std::string& app, VoiceTrigger trigger, MicrophoneMark mark, int64_t now) {

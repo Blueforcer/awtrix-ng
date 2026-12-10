@@ -61,6 +61,7 @@ void AssistSession::drop() {
   ports_.stopSpeaker();
   ports_.disconnect();
   state_ = State::Offline;
+  early_ = false;
 }
 void AssistSession::cancel() {
   drop();
@@ -83,6 +84,12 @@ void AssistSession::lost(int64_t now) {
 }
 bool AssistSession::begin(int64_t now) {
   if (!ready()) return false;
+  conversation_.clear();
+  followUp_ = false;
+  followUps_ = 0;
+  return startRun(now);
+}
+bool AssistSession::startRun(int64_t now) {
   if (request_ > INT_MAX - 2) {
     fail(errors::connectionLost, now);
     return false;
@@ -90,6 +97,9 @@ bool AssistSession::begin(int64_t now) {
   lastError_.clear();
   handler_ = -1;
   stt_ = recognitionEnded_ = runEnded_ = playbackEnded_ = false;
+  continues_ = spoke_ = early_ = false;
+  streamed_ = {};
+  questionEnded_ = -1;
   microphone_.cancel();
   run_ = ++request_;
   std::string json;
@@ -101,9 +111,12 @@ bool AssistSession::begin(int64_t now) {
       .member("end_stage", "tts");
   if (!config_.pipeline.empty()) w.member("pipeline", config_.pipeline);
   if (!config_.device.empty()) w.member("device_id", config_.device);
+  if (followUp_) w.member("conversation_id", conversation_);
   w.key("input")
       .beginObject()
       .member("sample_rate", 16000)
+      .member("noise_suppression_level", kNoiseSuppressionLevel)
+      .member("auto_gain_dbfs", kAutoGainDbfs)
       .endObject()
       .endObject();
   state_ = State::Starting;
@@ -117,6 +130,7 @@ bool AssistSession::begin(int64_t now) {
 }
 void AssistSession::stopCapture(int64_t now) {
   if (!microphone_.capturing()) return;
+  if (questionEnded_ < 0) questionEnded_ = now;
   microphone_.stop(now);
   deadline_ = now + kCaptureEndMs;
 }
@@ -131,7 +145,7 @@ void AssistSession::endInput(int64_t now) {
   }
 }
 bool AssistSession::audio(const StreamEvent& e, int64_t now) {
-  if (now < e.hostAtMs || now - e.hostAtMs > 250) return false;
+  if (!e.fromHistory && (now < e.hostAtMs || now - e.hostAtMs > 250)) return false;
   std::string bytes(1, static_cast<char>(handler_));
   bytes.reserve(1 + e.samples.size() * 2);
   for (int16_t sample : e.samples) {
@@ -165,6 +179,7 @@ void AssistSession::apply(MicrophoneClient::Report report, int64_t now) {
     case Report::Started:
       state_ = State::Listening;
       deadline_ = began_ + kListenMs;
+      quietUntil_ = now + kFollowUpQuietMs;
       return;
     case Report::Gap:
     case Report::Ended:
@@ -190,6 +205,18 @@ void AssistSession::receive(const StreamEvent& e, int64_t now) {
 void AssistSession::becomeReady() {
   state_ = State::Ready;
   deadline_ = 0;
+}
+void AssistSession::finish(int64_t now) {
+  if (continues_ && !conversation_.empty() && followUps_ < kMaxFollowUps) {
+    // The answer asked something back: listen again in the same conversation, without the wake
+    // word, as Home Assistant's own voice satellites do.
+    ++followUps_;
+    followUp_ = true;
+    startRun(now);
+    return;
+  }
+  followUp_ = false;
+  becomeReady();
 }
 bool AssistSession::authenticate(const std::string& type, int64_t now) {
   if (state_ == State::Connecting && type == "auth_required") {
@@ -278,6 +305,13 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
   const std::string stage = api::memberText(event, "type");
   if (stage == "error") {
     const auto code = api::memberText(data, "code");
+    if (followUp_ && !spoke_ && code == "stt-no-text-recognized") {
+      // Nobody answered the question back: the conversation ends without a complaint.
+      microphone_.cancel();
+      followUp_ = false;
+      becomeReady();
+      return;
+    }
     fail(code == "stt-provider-missing" ||
                  code == "stt-provider-unsupported-metadata"
              ? errors::pipelineIncomplete
@@ -294,6 +328,17 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
       return;
     }
     handler_ = static_cast<int>(handler);
+    // A text-to-speech that speaks while the agent writes serves the answer here from the start.
+    const auto output = api::memberValue(data, "tts_output");
+    bool streams = false;
+    api::memberValue(output, "stream_response").asBool(streams);
+    streamed_ = {};
+    if (streams && ttsTarget(config_, api::memberText(output, "url"), streamed_.target)) {
+      streamed_.mime = api::memberText(output, "mime_type");
+      streamed_.early = true;
+    } else {
+      streamed_.target.clear();
+    }
   } else if (stage == "stt-start") {
     if (handler_ < 0 || stt_) {
       fail(errors::haError, now);
@@ -303,17 +348,49 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
     began_ = now;
     deadline_ = now + kCaptureStartMs;
     microphone_.start(now);
+  } else if (stage == "stt-vad-start") {
+    spoke_ = true;
+  } else if (stage == "stt-vad-end") {
+    if (questionEnded_ < 0) questionEnded_ = now;
   } else if (stage == "stt-end") {
+    if (questionEnded_ < 0) questionEnded_ = now;
     recognitionEnded_ = true;
     stopCapture(now);
     state_ = State::Processing;
     deadline_ = now + kAnswerMs;
+  } else if (stage == "intent-progress") {
+    // Home Assistant began to speak the answer while the agent still writes it: it may play from
+    // here on, as far as the clock's setting and the answer's type allow.
+    bool speaking = false;
+    if (state_ == State::Processing && !early_ && !streamed_.target.empty() &&
+        api::memberValue(data, "tts_start_streaming").asBool(speaking) && speaking && ports_.speak(streamed_)) {
+      early_ = true;
+      deadline_ = now + kSpeakMs;
+    }
+  } else if (stage == "intent-end") {
+    const auto output = api::memberValue(data, "intent_output");
+    bool more = false;
+    api::memberValue(output, "continue_conversation").asBool(more);
+    // Home Assistant flags a question back only at the end, so any '?' continues, also in a local
+    // answer. Others end the conversation, so a television in the room does not reach the agent.
+    const auto speech = api::memberValue(api::memberValue(output, "response"), "speech");
+    const std::string said = api::memberText(api::memberValue(speech, "plain"), "speech");
+    continues_ = more || said.find('?') != std::string::npos;
+    if (std::string id = api::memberText(output, "conversation_id"); !id.empty()) conversation_ = std::move(id);
   } else if (stage == "tts-end") {
     const auto output = api::memberValue(data, "tts_output");
-    const std::string url = api::memberText(output, "url");
-    std::string target;
-    if (state_ == State::Speaking || !ttsTarget(config_, url, target) ||
-        !ports_.speak(target)) {
+    Answer answer{"", api::memberText(output, "mime_type"), false};
+    if (state_ == State::Speaking || !ttsTarget(config_, api::memberText(output, "url"), answer.target)) {
+      fail(errors::playbackFailed, now);
+      return;
+    }
+    if (early_ && answer.target != streamed_.target) {
+      // Not the answer that already plays: this one counts.
+      ports_.stopSpeaker();
+      early_ = playbackEnded_ = false;
+    }
+    // An answer that began early plays on: it is the same one.
+    if (!early_ && !ports_.speak(answer)) {
       fail(errors::playbackFailed, now);
       return;
     }
@@ -325,17 +402,17 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
       fail(errors::haError, now);
       return;
     }
-    if (playbackEnded_) becomeReady();
+    if (playbackEnded_) finish(now);
   }
 }
 void AssistSession::playbackDone(bool success, int64_t now) {
-  if (state_ != State::Speaking) return;
+  if (!answering()) return;
   if (!success) {
     fail(errors::playbackFailed, now);
     return;
   }
   playbackEnded_ = true;
-  if (runEnded_) becomeReady();
+  if (runEnded_) finish(now);
 }
 void AssistSession::tick(int64_t now) {
   if (!lastError_.empty() && now >= lastErrorUntil_) lastError_.clear();
@@ -350,6 +427,7 @@ void AssistSession::tick(int64_t now) {
     fail(state_ == State::Connecting ? errors::connectionLost : errors::timeout, now);
     return;
   }
+  if (followUp_ && state_ == State::Listening && !spoke_ && now >= quietUntil_) endInput(now);
   apply(microphone_.tick(now), now);
 }
 }  // namespace awtrix::tc002::voice

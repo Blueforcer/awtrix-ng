@@ -11,6 +11,9 @@ target_link_libraries(tc002_voice PUBLIC tc002_voice_session tc002_voice_net awt
 add_library(tc002_wake_listener STATIC "${TC002_DIR}/wake/WakeListener.cpp")
 target_link_libraries(tc002_wake_listener PUBLIC tc002_contract awtrix_posix
   PRIVATE tc002_wake tc002_wake_files awtrix_host awtrix_warnings)
+add_library(tc002_wake_words STATIC "${TC002_DIR}/wake/WakeWords.cpp")
+target_link_libraries(tc002_wake_words PUBLIC awtrix_posix
+  PRIVATE tc002_wake tc002_wake_files awtrix_host awtrix_json awtrix_warnings)
 add_library(tc002_microphone_hub STATIC "${TC002_RUNTIME_DIR}/MicrophoneHub.cpp")
 target_link_libraries(tc002_microphone_hub PUBLIC tc002_contract PRIVATE awtrix_warnings)
 add_library(tc002_voice_router STATIC "${TC002_DIR}/voice/AssistantRouter.cpp")

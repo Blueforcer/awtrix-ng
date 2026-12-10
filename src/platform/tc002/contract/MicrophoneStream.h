@@ -22,6 +22,9 @@ struct StreamEvent {
   bool available = false;
   std::vector<int16_t> samples;
   std::string error;
+  // Set by MicrophoneHub on audio it replays from its history after startFrom: its capture time is
+  // gone (hostAtMs 0), and a consumer takes it at once. Never encoded.
+  bool fromHistory = false;
 };
 struct StreamControl {
   enum Operation { Probe = 0, Start = 1, Stop = 2, Keepalive = 3 };

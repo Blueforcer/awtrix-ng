@@ -12,6 +12,7 @@
 #include "core/audio/Mp3Decoder.h"
 #include "core/audio/Mp3FileDecoder.h"
 #include "core/sound/Rtttl.h"
+#include "platform/linux/net/FileDownload.h"
 #include "platform/tc002/audio/ClipKind.h"
 
 namespace awtrix {
@@ -105,6 +106,37 @@ class Mp3MemorySource final : public Mp3Source {
   std::shared_ptr<const std::string> bytes_;
   std::size_t at_ = 0;
   bool opened_ = false;
+};
+
+// An MP3 played while it downloads: it starts once kPrerollMs are in, waits for kRebufferMs when it
+// catches up, and ends with the download, or with an error after a failed one. Skips ID3v2 tags.
+class LoadingMp3Source final : public PcmSource {
+ public:
+  static constexpr uint32_t kPrerollMs = 400, kRebufferMs = 1000;
+
+  explicit LoadingMp3Source(std::shared_ptr<const net::DownloadProgress> download);
+  Read next(const int16_t*& samples, std::size_t& frames) override;
+  uint32_t rate() const override { return rate_; }
+  uint8_t channels() const override { return channels_; }
+
+ private:
+  bool refill(std::size_t total);
+  bool skipTags(bool over);
+  bool ahead(std::size_t total);
+  Read end(net::DownloadProgress::State state) const;
+
+  std::shared_ptr<const net::DownloadProgress> download_;
+  std::unique_ptr<mp3::Decoder> decoder_;
+  std::vector<int16_t> pcm_;
+  // Bytes read from the file and not yet decoded start at consumed_; read_ counts the file's
+  // bytes read so far.
+  std::vector<uint8_t> buf_;
+  std::size_t consumed_ = 0, read_ = 0, skip_ = 0, scanned_ = 0;
+  bool tags_ = true, waiting_ = true, decoded_ = false;
+  uint32_t wantMs_ = kPrerollMs;
+  int bitrateKbps_ = 0;
+  uint32_t rate_ = 0;
+  uint8_t channels_ = 0;
 };
 
 // Bounded RIFF/WAVE PCM16 reader for Assist responses, independent of MP3.

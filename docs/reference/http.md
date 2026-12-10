@@ -3388,9 +3388,10 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 |---|---|---|
 | `config.assistant` | string | who answers the knob, the wake word, MQTT and [`/api/v1/voice/start`](#post-apiv1voicestart): `off` for nobody, `ha` for Home Assistant, `app:<name>` for that app |
 | `config.enabled` | boolean | `true` while `config.assistant` is `ha`, otherwise `false` |
-| `config.wakeWord` | boolean | saying "Hey AWTRIX" starts the assistant |
+| `config.wakeWord` | boolean | saying the wake word starts the assistant |
 | `config.wakeSensitivity` | string | how easily the clock hears the wake word: `low`, `normal` or `high` |
 | `config.wakeCutoff` | number or `null` | how sure the clock must be that it heard the wake word, `0.3` to `0.99`. It replaces `config.wakeSensitivity` while set. `null` when not set |
+| `config.earlyAnswer` | boolean | the clock plays an MP3 answer while it still loads it. `true` by default |
 | `config.url` | string | the Home Assistant address, `""` when none is set |
 | `config.pipeline` | string | the chosen Assist pipeline ID, `""` for Home Assistant's default |
 | `config.device` | string | the Home Assistant device ID whose area is the clock's room, `""` when none is set |
@@ -3398,8 +3399,10 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 | `state` | string | with `ha`: `offline`, `connecting`, `ready`, `starting`, `listening`, `processing`, `speaking` or `error`. With an app: `ready` or `error`. With `off`: `offline` |
 | `error` | string | what stops the assistant now, as a code such as `tokenRejected`. It stays while the clock tries again and goes once the clock is connected. `""` when nothing does. With an app: `appMissing` (not installed or cannot answer), `appOff` (switched off on the **Apps** tab) or `appBroken` (the script has an error). `microphoneFailed` while the wake word has lost the microphone. The clock takes it again by itself |
 | `lastError` | string | why the last request failed, as a code such as `nothingUnderstood`. The assistant stays ready. `""` once the next request starts, after five minutes or when a setting other than the wake word changes |
-| `wakeWordAvailable` | boolean | the clock can hear "Hey AWTRIX". When `false`, `config.wakeWord` does nothing |
-| `wakeListening` | boolean | the clock listens for "Hey AWTRIX" right now. `false` while the wake word is off, the assistant is off, Home Assistant is not connected, the app cannot answer or the wake word has lost the microphone |
+| `wakeWordAvailable` | boolean | the clock can hear a wake word. When `false`, `config.wakeWord` does nothing |
+| `wakeWordName` | string | the word the clock listens for: `Hey Awtrix`, or the name of [your own word](#get-apiv1voicewake-word). `""` when `wakeWordAvailable` is `false` |
+| `wakeWordUploaded` | boolean | `true`: your own word counts. `false`: the release's "Hey AWTRIX" |
+| `wakeListening` | boolean | the clock listens for its wake word right now. `false` while the wake word is off, the assistant is off, Home Assistant is not connected, the app cannot answer or the wake word has lost the microphone |
 | `assistantApps` | array | the names of the installed apps that can be the assistant: scripts that name `voice` in their [`@needs`](../guides/scripting/sharing.md#what-your-script-asks-of-the-clock) and have an `on_assistant` method, but no modules and no headless scripts. Apps switched off on the **Apps** tab are listed too |
 | `pipelines` | array | the voice assistants of Home Assistant (its Assist pipelines) once connected. `[]` before |
 
@@ -3411,8 +3414,8 @@ curl http://<awtrix-ip>/api/v1/voice
 
 Changes the voice assistant settings.
 
-**Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `url`,
-`pipeline`, `device`, `token`, or `"clearToken": true` to delete the token. Fields you leave out keep
+**Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `earlyAnswer`,
+`url`, `pipeline`, `device`, `token`, or `"clearToken": true` to delete the token. Fields you leave out keep
 their value.
 
 * `assistant` is `off` (the default), `ha` or `app:<name>`. The name follows the rules for app names:
@@ -3425,13 +3428,16 @@ their value.
 * `enabled: false` sets `assistant` to `off`, `enabled: true` sets it to `ha`, whatever it was before.
   When a request has both fields, `assistant` counts.
 * `device` is a Home Assistant device ID (letters and digits, up to 64), `""` for none.
-* `wakeWord` is `true` or `false`. With `true`, saying "Hey AWTRIX" starts the assistant while it is
-  ready.
+* `wakeWord` is `true` or `false`. With `true`, saying the wake word starts the assistant while it is
+  ready. Which word that is, [`/api/v1/voice/wake-word`](#get-apiv1voicewake-word) decides.
 * `wakeSensitivity` is `low` (fewer false starts), `normal` (the default) or `high` (hears more easily).
   A change counts at once.
-* `wakeCutoff` is a number from `0.3` to `0.99`: how sure the clock must be that it heard "Hey AWTRIX".
+* `wakeCutoff` is a number from `0.3` to `0.99`: how sure the clock must be that it heard the wake word.
   While it is set, it replaces `wakeSensitivity`. A lower value hears you from further away and starts
   by mistake more often. `null` removes it, and `wakeSensitivity` counts again. A change counts at once.
+* `earlyAnswer` is `true` (the default) or `false`. With `true`, an MP3 answer starts once its beginning
+  has arrived, and the rest loads while it plays. With `false`, the clock loads the whole answer first.
+  A change counts from the next answer.
 * After you change the address, send the token again.
 
 This route accepts requests only from the device's own web UI: it needs the header
@@ -3446,7 +3452,7 @@ other web pages and scripts from changing these settings. The scripts on the clo
 | Status | Condition |
 |---|---|
 | 403 | `forbiddenOrigin`: not sent from the device's own web UI |
-| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity` or `wakeCutoff` |
+| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff` or `earlyAnswer` |
 | 500 | `internalError`: the settings could not be saved |
 
 ```bash
@@ -3480,6 +3486,96 @@ header naming the device.
 
 ```bash
 curl -X POST http://<awtrix-ip>/api/v1/voice/start \
+  -H "X-Awtrix-Voice: 1" \
+  -H "Origin: http://<awtrix-ip>"
+```
+
+### GET /api/v1/voice/wake-word
+
+Reads which word starts the [voice assistant](../guides/voice.md#your-own-wake-word). The clock comes
+with "Hey AWTRIX"; you can upload one word of your own in its place: a microWakeWord model, as
+ESPHome uses them, with its settings.
+
+This route, `POST` and `DELETE` below exist only while `wakeWordAvailable` in
+[`GET /api/v1/voice`](#apiv1voice) is `true`. Otherwise they answer `404`.
+
+**Request:** no body.
+
+**Response:** `200`:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `name` | string | the word's name, from `wake_word` or `DisplayName` in its settings, else the model's file name |
+| `uploaded` | boolean | `true`: your uploaded word counts. `false`: the release's |
+| `bytes` | integer | the model's size |
+| `maxBytes` | integer | the largest model the clock takes, 524288 |
+| `error` | string | why your uploaded word is not used, for example `wake.tflite does not belong to wake.json, upload the wake word again` after a write that did not finish. The release's word counts meanwhile. `""` when nothing is wrong |
+
+```bash
+curl http://<awtrix-ip>/api/v1/voice/wake-word
+```
+
+### POST /api/v1/voice/wake-word
+
+Uploads your own wake word. It replaces the word you uploaded before, and the clock listens for it
+within a second. The clock keeps it across restarts and updates. A
+[factory reset](#post-apiv1devicefactory-reset) removes it.
+
+**Request:** a `multipart/form-data` form with two files:
+
+* `model`: the model, 1 to 524288 bytes: a streaming microWakeWord model (`.tflite`, int8) for
+  features every 10 ms, as ESPHome uses them.
+* `settings`: its settings, a JSON object of at most 4096 bytes. The manifest ESPHome publishes with a
+  model fits as it is. The clock reads `probability_cutoff` (0 to 1) and `sliding_window_size` (1 to
+  64), at the top or under `micro`. A `feature_step_size` must be `10`. The word's name comes from
+  `wake_word` or `DisplayName`, 1 to 64 bytes, else from the model's file name. A `SHA256` must be the
+  model's.
+
+The clock checks the model as its listener would, then keeps both, the settings in the release's
+form. A word it refuses changes nothing.
+
+This route accepts requests only from the device's own web UI, like
+[`POST /api/v1/voice`](#post-apiv1voice): it needs the header `X-Awtrix-Voice: 1` and an `Origin`
+header naming the device. `DELETE` below too.
+
+**Response:** `200` with the same body as [`GET /api/v1/voice/wake-word`](#get-apiv1voicewake-word).
+
+**Errors:**
+
+| Status | Condition |
+|---|---|
+| 400 | `validationFailed`: a file is missing, or the model or its settings are not usable; `message` says why |
+| 403 | `forbiddenOrigin`: not sent from the device's own web UI |
+| 405 | `methodNotAllowed`: a method other than `GET`, `POST` or `DELETE` |
+| 413 | `payloadTooLarge`: the request is over 2 MiB |
+| 500 | `internalError`: the folder for the word could not be created |
+| 507 | `insufficientStorage`: the word does not fit into the free storage, or could not be written. When the settings could not be written, the new model goes too, and the release's word counts |
+
+```bash
+curl -X POST http://<awtrix-ip>/api/v1/voice/wake-word \
+  -H "X-Awtrix-Voice: 1" \
+  -H "Origin: http://<awtrix-ip>" \
+  -F "model=@hey_jarvis.tflite" \
+  -F "settings=@hey_jarvis.json"
+```
+
+### DELETE /api/v1/voice/wake-word
+
+Removes your uploaded word. The clock listens for "Hey AWTRIX" again.
+
+**Request:** no body.
+
+**Response:** `200` with the same body as [`GET /api/v1/voice/wake-word`](#get-apiv1voicewake-word).
+
+**Errors:**
+
+| Status | Condition |
+|---|---|
+| 403 | `forbiddenOrigin`: not sent from the device's own web UI |
+| 500 | `internalError`: the files could not be removed |
+
+```bash
+curl -X DELETE http://<awtrix-ip>/api/v1/voice/wake-word \
   -H "X-Awtrix-Voice: 1" \
   -H "Origin: http://<awtrix-ip>"
 ```
@@ -4118,6 +4214,9 @@ Any other path answers **404** `notFound` with the message `unknown route`.
 | GET | `/api/v1/voice` | [voice assistant state](#apiv1voice) |
 | POST | `/api/v1/voice` | [change the voice assistant](#post-apiv1voice) |
 | POST | `/api/v1/voice/start` | [start the voice assistant](#post-apiv1voicestart) |
+| GET | `/api/v1/voice/wake-word` | [which word starts the assistant](#get-apiv1voicewake-word) |
+| POST | `/api/v1/voice/wake-word` | [upload your own wake word](#post-apiv1voicewake-word) |
+| DELETE | `/api/v1/voice/wake-word` | [back to "Hey AWTRIX"](#delete-apiv1voicewake-word) |
 | GET | `/api/v1/speech/voice` | [which voice speaks](#get-apiv1speechvoice) |
 | POST | `/api/v1/speech/voice` | [upload a voice pack](#post-apiv1speechvoice) |
 | DELETE | `/api/v1/speech/voice` | [back to the built-in voice](#delete-apiv1speechvoice) |
