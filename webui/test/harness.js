@@ -107,6 +107,10 @@ function makeStore() {
     // Last PATCH /api/v1/display body; store.display is updated with firmware
     // replace semantics (overlaySettings wholesale, overlay:null resets first).
     displayPatch: null,
+    // When set to a message, the next PATCH /api/v1/display answers 422
+    // validationFailed for overlaySettings.palette without applying anything,
+    // as the firmware does for an unknown palette (applied completely or not at all).
+    displayFail: null,
     // dir -> Map(name -> size), the file API's flash view.
     files: { '/ICONS': new Map(), '/MP3': new Map() },
     // A script's own sounds, /SCRIPTS/<script>/<sound>.mp3: script -> Map(file -> {size, sha256, data}).
@@ -257,6 +261,9 @@ function mockFetch(store, netlog, win) {
     if (p === '/api/v1/display' && method === 'PATCH') {
       const body = JSON.parse(opts.body || '{}');
       store.displayPatch = body;
+      if (store.displayFail)
+        return resp({ error: { code: 'validationFailed', message: store.displayFail,
+          field: 'overlaySettings.palette' } }, false, 422);
       if ('power' in body) store.display.power = body.power;
       if ('overlay' in body) {
         store.display.overlay = body.overlay;

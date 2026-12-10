@@ -64,6 +64,17 @@ async function viewDisplay(view){
     }
     if(Object.keys(set).length)await req('PATCH','/api/v1/settings',set);
     if(Object.keys(disp).length)await req('PATCH','/api/v1/display',disp);
+    // Clearing the overlay reset overlaySettings on the device (applyDisplay
+    // assigns EffectSettings{}: speed 1, no palette, blend true), so reset the
+    // fields to those defaults too. set() re-bases each field's init value, so
+    // the save-bar rebase after saveFn keeps them clean at the defaults
+    // instead of re-basing the stale typed values the device has dropped.
+    if(overlayCleared&&dispFields){
+      dispFields.overlaySpeed?.set(100);
+      dispFields.overlayPalette?.set(null);
+      dispFields.overlayBlend?.set(true);
+      data.overlaySpeed=100;data.overlayPalette=null;data.overlayBlend=true;
+    }
   },async()=>{});
   dispFields=renderSettingsInto(page,data,FIELDS,SET_GROUPS);
   advancedSection(page,data,FIELDS,[...SOUND_KEYS,...Object.keys(APPF),'weekdayBar','dateWeekdayBar']);

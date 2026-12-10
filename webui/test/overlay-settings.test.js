@@ -14,6 +14,9 @@ const blendRow = doc => rowFor(doc, 'overlayBlend');
 const blendInput = doc => ctl(doc, 'overlayBlend')?.querySelector('input[type=checkbox]');
 const speedInput = doc => ctl(doc, 'overlaySpeed')?.querySelector('input[type=range]');
 const overlayInput = doc => ctl(doc, 'overlay')?.querySelector('select');
+const saveBar = doc => doc.querySelector('#savebar');
+const displayPatches = store =>
+  store.netlog.filter(l => l === 'PATCH /api/v1/display').length;
 
 async function setValue(window, input, value) {
   if (input.type === 'checkbox') input.checked = value;
@@ -108,6 +111,117 @@ async function testClearingOverlaySendsNoOverlaySettings() {
   window.close();
 }
 
+// F2-1: the firmware resets overlaySettings to EffectSettings{} defaults
+// (speed 1, no palette, blend true) when the overlay is cleared, so the
+// fields must show those defaults, clean, after the clear-save - not the
+// typed values the save-bar rebase used to capture.
+async function testClearResetsFieldsToDefaults() {
+  const { window, store } = await boot();
+  const doc = window.document;
+  store.display = { power: true, overlay: 'rain',
+    overlaySettings: { speed: 1.5, palette: ocean, blend: false } };
+  await goto(window, '#/display');
+  await setValue(window, speedInput(doc), '120');
+  await setValue(window, overlayInput(doc), '');
+  await save(doc);
+  assert(eq(store.displayPatch, { overlay: null }),
+    'the clear-save sends overlay:null with no overlaySettings: ' +
+    JSON.stringify(store.displayPatch));
+  assert(paletteInput(doc).value === '',
+    'after clearing, the palette field shows the default (none), got ' +
+    JSON.stringify(paletteInput(doc).value));
+  assert(speedInput(doc).value === '100',
+    'after clearing, the speed field shows the default 100, got ' +
+    JSON.stringify(speedInput(doc).value));
+  assert(blendInput(doc).checked === true,
+    'after clearing, the blend field shows the default (on)');
+  assert(blendRow(doc).style.display === 'none',
+    'after clearing, the blend row hides again with no palette');
+  assert(saveBar(doc).style.display === 'none' &&
+    saveBar(doc).querySelector('.n').textContent === '0',
+    'after clearing, the fields are clean (save bar hidden), got count ' +
+    saveBar(doc).querySelector('.n').textContent);
+  const patches = displayPatches(store);
+  await save(doc);
+  assert(displayPatches(store) === patches &&
+    eq(store.displayPatch, { overlay: null }),
+    'a subsequent save with nothing dirty sends no stale overlaySettings');
+  await setValue(window, overlayInput(doc), 'snow');
+  await save(doc);
+  assert(eq(store.displayPatch, { overlay: 'snow',
+    overlaySettings: { speed: 1, palette: null, blend: true } }),
+    're-selecting an overlay after clearing sends the defaults, not the ' +
+    'stale typed speed/palette/blend: ' + JSON.stringify(store.displayPatch));
+  window.close();
+}
+
+// F2-2: a 422 unknown-palette failure throws out of saveFn, so the save-bar
+// catch path runs toastErr and never re-bases: the typed values stay
+// displayed and dirty, and the device applies nothing.
+async function testFailedSaveStaysDirty() {
+  const { window, store } = await boot();
+  const doc = window.document;
+  store.display = { power: true, overlay: 'rain',
+    overlaySettings: { speed: 1.5, palette: ocean, blend: false } };
+  await goto(window, '#/display');
+  await setValue(window, paletteInput(doc), 'NoSuchPalette');
+  await setValue(window, speedInput(doc), '120');
+  await setValue(window, blendInput(doc), true);
+  store.displayFail = 'unknown palette';
+  await save(doc);
+  assert(eq(store.displayPatch?.overlaySettings,
+    { speed: 1.2, palette: 'NoSuchPalette', blend: true }),
+    'the failed save attempted one complete overlaySettings with the typed ' +
+    'values: ' + JSON.stringify(store.displayPatch));
+  assert(eq(store.display.overlaySettings, { speed: 1.5, palette: ocean, blend: false }),
+    'the failed save applied nothing on the device');
+  assert(paletteInput(doc).value === 'NoSuchPalette' &&
+    speedInput(doc).value === '120' && blendInput(doc).checked === true,
+    'the typed palette/speed/blend remain displayed after the 422');
+  assert(saveBar(doc).style.display !== 'none' &&
+    saveBar(doc).querySelector('.n').textContent === '3',
+    'the fields remain dirty after the 422 (no rebase), got count ' +
+    saveBar(doc).querySelector('.n').textContent);
+  const toast = doc.querySelector('.toast.err');
+  assert(toast && toast.textContent.includes('unknown palette (overlaySettings.palette)'),
+    'the user sees the 422 message with its field, got ' +
+    JSON.stringify(toast?.textContent));
+  store.displayFail = null;
+  await save(doc);
+  assert(eq(store.displayPatch?.overlaySettings,
+    { speed: 1.2, palette: 'NoSuchPalette', blend: true }) &&
+    saveBar(doc).style.display === 'none',
+    'retrying the still-dirty fields sends the typed values and goes clean');
+  window.close();
+}
+
+// F2-4: changing only the overlay name still sends one complete
+// overlaySettings preserving the loaded palette/blend/speed, because the
+// firmware replaces overlaySettings wholesale on any display PATCH that
+// carries it, and the name-only save must not drop them.
+async function testOverlayNameOnlyPreservesSettings() {
+  const { window, store } = await boot();
+  const doc = window.document;
+  store.display = { power: true, overlay: 'rain',
+    overlaySettings: { speed: 1.5, palette: ocean, blend: false } };
+  await goto(window, '#/display');
+  assert(paletteInput(doc).value === 'Ocean' && blendInput(doc).checked === false &&
+    speedInput(doc).value === '150',
+    'the loaded palette/blend/speed are shown untouched');
+  await setValue(window, overlayInput(doc), 'snow');
+  await save(doc);
+  assert(store.displayPatch?.overlay === 'snow',
+    'the new overlay name itself is sent: ' + JSON.stringify(store.displayPatch));
+  assert(eq(store.displayPatch?.overlaySettings,
+    { speed: 1.5, palette: 'Ocean', blend: false }),
+    'a name-only change preserves the loaded palette/blend/speed in one ' +
+    'complete overlaySettings: ' + JSON.stringify(store.displayPatch));
+  assert(store.display.overlay === 'snow' &&
+    eq(store.display.overlaySettings, { speed: 1.5, palette: 'Ocean', blend: false }),
+    'the stored display carries the new overlay with the preserved settings');
+  window.close();
+}
+
 async function testBlendVisibilityFollowsPalette() {
   const { window, store } = await boot();
   const doc = window.document;
@@ -158,6 +272,9 @@ async function main() {
   await testSpeedOnlyPreservesBuiltinPalette();
   await testSpeedOnlyPreservesCustomPalette();
   await testClearingOverlaySendsNoOverlaySettings();
+  await testClearResetsFieldsToDefaults();
+  await testFailedSaveStaysDirty();
+  await testOverlayNameOnlyPreservesSettings();
   await testBlendVisibilityFollowsPalette();
   await testClearingPaletteAndCustomName();
   await testCapabilitiesPaletteNames();
