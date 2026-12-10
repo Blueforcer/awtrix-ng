@@ -24,24 +24,47 @@ class AssistSession {
     Speaking,
     Error
   };
+  // An answer to play: where Home Assistant serves it, its type as Home Assistant names it ("" when
+  // it does not), and whether Home Assistant only began to speak it while the agent still writes.
+  struct Answer {
+    std::string target, mime;
+    bool early = false;
+  };
   struct Ports {
     std::function<bool(std::string, bool)> send;
     std::function<void()> disconnect;
     MicrophonePort microphone;
-    std::function<bool(const std::string&)> speak;
+    // false fails the request; for an early answer it only declines, the answer then comes with
+    // tts-end.
+    std::function<bool(const Answer&)> speak;
     std::function<void()> stopSpeaker;
   };
   explicit AssistSession(Ports ports) : ports_(std::move(ports)), microphone_(std::move(ports_.microphone)) {}
   void connecting(const Config& config, int64_t now);
   void text(std::string_view json, int64_t now);
   void lost(int64_t now);
-  bool begin(int64_t now);
+  // resume continues the conversation of the last request, as a question back does: after an answer
+  // the wake word stopped.
+  bool begin(int64_t now, bool resume = false);
   void endInput(int64_t now);
+  // Stops the answer while Home Assistant thinks or speaks: the request ends without an error and
+  // the connection stays. false at any other time.
+  bool stop();
+  // The knob's short press: it ends the question while the clock listens and stops the answer while
+  // Home Assistant thinks or speaks.
+  void press(int64_t now);
   void cancel();
   void receive(const StreamEvent& event, int64_t now);
   void tick(int64_t now);
   void playbackDone(bool success, int64_t now);
   State state() const { return state_; }
+  // The answer plays: Speaking, or still Processing when it began early.
+  bool answering() const { return state_ == State::Speaking || (state_ == State::Processing && early_); }
+  // The state the clock reports, in its API and over MQTT: an answer that plays is Speaking, also
+  // when it began while Home Assistant still processes.
+  State shownState() const { return answering() ? State::Speaking : state_; }
+  // When the question ended: Home Assistant heard its end or the clock stopped recording; -1 before.
+  int64_t questionEndedAt() const { return questionEnded_; }
   bool busy() const;
   bool starting() const { return state_ == State::Starting; }
   bool ready() const { return state_ == State::Ready && supported_; }
@@ -56,7 +79,16 @@ class AssistSession {
   static constexpr int64_t kLastErrorMs = 300000;
   static constexpr int64_t kConnectMs = 10000, kStartMs = 5000, kRetryMs = 5000, kCaptureStartMs = 1500,
                            kCaptureEndMs = 1500, kListenMs = 60000, kAnswerMs = 30000, kSpeakMs = 60000;
+  // A question in the answer brings a new recording in the same conversation, at most
+  // kMaxFollowUps in a row; it and a resumed request end after kFollowUpQuietMs of silence.
+  static constexpr int64_t kFollowUpQuietMs = 5000;
+  static constexpr int kMaxFollowUps = 10;
+  // Home Assistant's processing of the raw microphone: noise suppression 0 (off) to 4 and automatic
+  // gain 0 (off) to 31 dBFS, which help a speaker across the room.
+  static constexpr int kNoiseSuppressionLevel = 2, kAutoGainDbfs = 31;
   bool send(std::string json);
+  bool startRun(int64_t now);
+  void finish(int64_t now);
   bool authenticate(const std::string& type, int64_t now);
   void pipelinesListed(const api::JsonReader& reader, int64_t now);
   void runEvent(const api::JsonReader& reader, int64_t now);
@@ -75,6 +107,14 @@ class AssistSession {
   int request_ = 0, run_ = 0, list_ = 0, handler_ = -1;
   bool supported_ = false;
   bool stt_ = false, recognitionEnded_ = false, runEnded_ = false, playbackEnded_ = false;
-  int64_t deadline_ = 0, began_ = 0, probeAt_ = 0, lastErrorUntil_ = 0;
+  std::string conversation_;
+  // Where run-start said the answer is served while it is spoken; empty when it is not streamed.
+  Answer streamed_;
+  // The answer began to play before tts-end.
+  bool early_ = false;
+  int64_t questionEnded_ = -1;
+  bool continues_ = false, followUp_ = false, spoke_ = false;
+  int followUps_ = 0;
+  int64_t deadline_ = 0, began_ = 0, probeAt_ = 0, lastErrorUntil_ = 0, quietUntil_ = 0;
 };
 }  // namespace awtrix::tc002::voice

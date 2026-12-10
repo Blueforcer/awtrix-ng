@@ -35,6 +35,9 @@ class WakeListener {
   WakeListener& operator=(const WakeListener&) = delete;
 
   std::optional<WakeHeard> tick(int64_t now, Listen listen);
+  // Listens with another model from the next tick on, from any thread. A stream under way stops
+  // first, and the next one starts with the new model; nothing the old one heard is reported.
+  void useModel(std::string modelPath);
   void setSensitivity(WakeSensitivity level) { sensitivity_ = level; }
   void setCutoff(std::optional<float> cutoff) { cutoff_ = cutoff; }
   bool microphoneLost() const { return lost_; }
@@ -54,7 +57,8 @@ class WakeListener {
 
   WakeListener(std::string modelPath, MicrophonePort microphone, std::unique_ptr<posix::Executor> worker);
   bool loadDetector(int64_t now);
-  void unloadDetector();
+  bool unloadDetector();
+  void switchModel(int64_t now);
   void apply(MicrophoneClient::Report report, int64_t now);
   void unavailable(int64_t now);
   void failed(int64_t now);
@@ -63,7 +67,8 @@ class WakeListener {
   void queue(Block block);
   void drain();
 
-  const std::string modelPath_;
+  std::string modelPath_;
+  bool switching_ = false;
   MicrophoneClient microphone_;
   std::string error_;
   int64_t retryAt_ = 0, wantedAt_ = 0;
@@ -76,6 +81,7 @@ class WakeListener {
   std::deque<Block> blocks_;
   std::vector<std::vector<int16_t>> spareSamples_;
   std::vector<WakeHeard> heard_;
+  std::optional<std::string> nextModel_;
   bool draining_ = false;
   std::unique_ptr<WakeDetector> detector_;
   uint32_t detectorOrigin_ = 0;

@@ -14,7 +14,12 @@ struct Config {
   std::string assistant{kAssistantOff};
   wake::WakeSensitivity wakeSensitivity = wake::WakeSensitivity::Normal;
   std::optional<double> wakeCutoff = std::nullopt;
+  // The wake word, said while Home Assistant thinks or speaks, stops the answer and asks anew.
+  bool wakeInterrupts = true;
+  // An MP3 answer plays while it still loads, from as soon as Home Assistant begins to speak it.
+  bool earlyAnswer = true;
 };
+// Whether only settings changed that keep the connection: the wake word's and earlyAnswer.
 bool onlyWakeChanged(const Config& before, const Config& after);
 // An origin only: credentials, paths, queries and fragments are rejected.
 bool parseOrigin(std::string_view url, WebSocket::Endpoint& endpoint);

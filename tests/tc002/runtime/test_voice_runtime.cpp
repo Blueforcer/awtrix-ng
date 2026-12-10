@@ -40,7 +40,8 @@ struct Rig {
   Speaker speaker;
   std::vector<StreamControl> microphone;
   bool startable = true, listening = false;
-  std::string appProblem, wakeProblem;
+  std::string appProblem, wakeProblem, wakeName;
+  bool wakeUploaded = false;
   unsigned starts = 0;
   VoiceRuntime runtime;
   VoiceApi api;
@@ -60,7 +61,9 @@ struct Rig {
                             },
                             [this] { return listening; },
                             [this] { return wakeProblem.c_str(); },
-                            [this] { return appProblem.c_str(); }}) {}
+                            [this] { return appProblem.c_str(); },
+                            [this] { return wakeName; },
+                            [this] { return wakeUploaded; }}) {}
 
   httplib::Response call(const std::string& method, const std::string& path, const std::string& body = {},
                          bool trusted = true, const std::string& origin = "http://clock.local") {
@@ -128,6 +131,20 @@ void settingsAnswer(const fs::path& root) {
   response = bare.call("GET", "/api/v1/voice");
   check(has(response, R"("wakeWordAvailable":false)"), "without a wake word: " + response.body);
   check(has(rig.call("GET", "/api/v1/voice"), R"("wakeListening":false)"), "it does not listen yet");
+  rig.wakeName = "Hey Mycroft";
+  rig.wakeUploaded = true;
+  response = rig.call("GET", "/api/v1/voice");
+  check(has(response, R"("wakeWordName":"Hey Mycroft","wakeWordUploaded":true)"),
+        "the settings name the word and whether it was uploaded: " + response.body);
+  VoiceApi hookless(rig.runtime, true, VoiceApi::Hooks{[] { return std::vector<std::string>{}; },
+                                                        [] { return false; }, [] { return false; },
+                                                        [] { return ""; }, [] { return ""; }, {}, {}});
+  httplib::Request get;
+  get.method = "GET";
+  get.path = "/api/v1/voice";
+  httplib::Response plain;
+  hookless.handle(get, plain);
+  check(has(plain, R"("wakeWordName":"","wakeWordUploaded":false)"), "without a name to tell: " + plain.body);
   rig.listening = true;
   check(has(rig.call("GET", "/api/v1/voice"), R"("wakeListening":true)"), "and says so once it does");
 }
@@ -244,6 +261,24 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
   check(sent(response) == 200 && !rig.runtime.wakeCutoff() &&
             has(rig.call("GET", "/api/v1/voice"), R"("wakeCutoff":null)"),
         "null removes it");
+  check(has(rig.call("GET", "/api/v1/voice"), R"("earlyAnswer":true)"), "the answer plays while it loads at first");
+  response = rig.call("POST", "/api/v1/voice", R"({"earlyAnswer":false})");
+  rig.runtime.tick(1001, true);
+  check(sent(response) == 200 && rig.probes() == 1 && !has(rig.call("GET", "/api/v1/voice"), R"("state":"offline")") &&
+            has(rig.call("GET", "/api/v1/voice"), R"("earlyAnswer":false)"),
+        "switching that off keeps the connection and is shown");
+  response = rig.call("POST", "/api/v1/voice", R"({"earlyAnswer":"off"})");
+  check(sent(response) == 422 && has(response, R"("field":"earlyAnswer")"), "it takes only true or false: " + response.body);
+  check(has(rig.call("GET", "/api/v1/voice"), R"("wakeInterrupts":true)") && rig.runtime.wakeInterrupts(),
+        "the wake word stops the answer at first");
+  response = rig.call("POST", "/api/v1/voice", R"({"wakeInterrupts":false})");
+  rig.runtime.tick(1001, true);
+  check(sent(response) == 200 && rig.probes() == 1 && !has(rig.call("GET", "/api/v1/voice"), R"("state":"offline")") &&
+            has(rig.call("GET", "/api/v1/voice"), R"("wakeInterrupts":false)") && !rig.runtime.wakeInterrupts(),
+        "switching that off keeps the connection and is shown");
+  response = rig.call("POST", "/api/v1/voice", R"({"wakeInterrupts":1})");
+  check(sent(response) == 422 && has(response, R"("field":"wakeInterrupts")"),
+        "it takes only true or false too: " + response.body);
   response = rig.call("POST", "/api/v1/voice", R"({"wakeSensitivity":"loud"})");
   check(sent(response) == 422 && has(response, R"("field":"wakeSensitivity")"), "an unknown level is refused: " + response.body);
   response = rig.call("POST", "/api/v1/voice", R"({"pipeline":"p"})");
@@ -255,6 +290,65 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
   check(sent(response) == 403 && has(response, "forbiddenOrigin"), "settings need X-Awtrix-Voice too");
 }
 
+// The wake word stops only an answer: while Voice connects or waits, there is none, and the knob's
+// short press changes nothing either.
+void onlyAnAnswerStops(const fs::path& root) {
+  Rig rig(root, true);
+  require(sent(rig.call("POST", "/api/v1/voice",
+                        R"({"url":"http://127.0.0.1:1","token":"secret","enabled":true,"wakeWord":true})")) == 200,
+          "Home Assistant with the wake word is chosen");
+  rig.runtime.tick(1000, true);
+  const auto state = rig.runtime.session().state();
+  check(rig.probes() == 1 && !rig.runtime.interruptible() && !rig.runtime.interrupt(1001, {}),
+        "while Voice connects there is no answer to stop");
+  rig.runtime.press(1002);
+  check(rig.runtime.session().state() == state && !rig.runtime.busy() && rig.probes() == 1,
+        "and a press of the knob leaves the connection alone");
+}
+
+}
+
+// The answer shows once it is heard, also while Home Assistant still processes: while it loads the
+// clock goes on thinking, also when Home Assistant already did what was asked.
+void theAnswerShowsOnceItIsHeard() {
+  using Phase = tc002::voice::VoiceOverlay::Phase;
+  using State = tc002::voice::AssistSession::State;
+  check(VoiceRuntime::phaseFor(false, false, State::Speaking, false) == Phase::Processing,
+        "an answer that still loads keeps the clock thinking");
+  check(VoiceRuntime::phaseFor(false, false, State::Speaking, true) == Phase::Speaking,
+        "an answer that is heard shows the answer");
+  check(VoiceRuntime::phaseFor(false, false, State::Processing, false) == Phase::Processing,
+        "thinking stays thinking");
+  check(VoiceRuntime::phaseFor(false, false, State::Processing, true) == Phase::Speaking,
+        "an answer heard while Home Assistant still processes shows the answer");
+  check(VoiceRuntime::phaseFor(false, false, State::Listening, false) == Phase::Listening,
+        "a question back listens");
+  check(VoiceRuntime::phaseFor(true, false, State::Speaking, true) == Phase::Error,
+        "an error wins over the answer");
+  check(VoiceRuntime::phaseFor(false, true, State::Ready, false) == Phase::Starting,
+        "a start that waits for the speaker shows the start");
+}
+
+// Only an MP3 plays while it loads, and only with the setting on.
+void onlyAnMp3PlaysWhileItLoads() {
+  using Answer = tc002::voice::AssistSession::Answer;
+  check(VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.mp3", "audio/mpeg", true}),
+        "an MP3 by its type");
+  check(VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a", "audio/mp3", false}), "also named audio/mp3");
+  check(VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.mp3?x=1", "", false}),
+        "an MP3 by its name when Home Assistant names no type");
+  check(!VoiceRuntime::playsWhileLoading(false, Answer{"/api/tts_proxy/a.mp3", "audio/mpeg", true}),
+        "not with the setting off");
+  check(!VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.wav", "audio/wav", false}) &&
+            !VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.mp3", "audio/flac", false}) &&
+            !VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/a.wav", "", false}) &&
+            !VoiceRuntime::playsWhileLoading(true, Answer{"/api/tts_proxy/mp3", "", false}),
+        "any other answer loads in full first");
+  const auto normal = VoiceRuntime::waitFor(Answer{"/api/tts_proxy/a.mp3", "audio/mpeg", false});
+  check(normal.timeoutMs == 0 && normal.quietSec == 0, "an answer from tts-end keeps the download's limits");
+  const auto early = VoiceRuntime::waitFor(Answer{"/api/tts_proxy/a.mp3", "audio/mpeg", true});
+  check(early.timeoutMs == 60000 && early.quietSec == 30,
+        "an early answer may go quiet while the agent runs a tool, as long as the clock waits for an answer");
 }
 
 int main() {
@@ -267,6 +361,9 @@ int main() {
   offConnectsNothing(root / "off");
   statusNamesTheChosenAssistant(root / "status");
   wakeWordKeepsTheConnection(root / "post");
+  onlyAnAnswerStops(root / "stop");
+  theAnswerShowsOnceItIsHeard();
+  onlyAnMp3PlaysWhileItLoads();
   fs::remove_all(root);
   return awtrix::test::finish("tc002-voice-runtime");
 }

@@ -72,6 +72,7 @@ std::string serialize(const Config& c, bool secret) {
   w.member("wakeWord", c.wakeWord).member("wakeSensitivity", wake::wakeSensitivityName(c.wakeSensitivity));
   if (c.wakeCutoff) w.member("wakeCutoff", *c.wakeCutoff);
   else w.memberNull("wakeCutoff");
+  w.member("wakeInterrupts", c.wakeInterrupts).member("earlyAnswer", c.earlyAnswer);
   w.member("assistant", c.assistant)
       .member("url", c.url)
       .member("pipeline", c.pipeline)
@@ -92,6 +93,8 @@ const char* applyConfig(std::string_view json, Config& c) {
   if (!stringField(r, "wakeSensitivity", sensitivity, 8) || !wake::parseWakeSensitivity(sensitivity, c.wakeSensitivity))
     return "wakeSensitivity";
   if (!cutoffField(r, c.wakeCutoff)) return "wakeCutoff";
+  if (!boolField(r, "wakeInterrupts", c.wakeInterrupts)) return "wakeInterrupts";
+  if (!boolField(r, "earlyAnswer", c.earlyAnswer)) return "earlyAnswer";
   if (!stringField(r, "assistant", c.assistant, 68) || !validAssistant(c.assistant)) return "assistant";
   if (!stringField(r, "url", c.url, 512)) return "url";
   if (!stringField(r, "token", c.token, 4096)) return "token";
@@ -152,6 +155,8 @@ bool onlyWakeChanged(const Config& before, const Config& after) {
   others.wakeWord = before.wakeWord;
   others.wakeSensitivity = before.wakeSensitivity;
   others.wakeCutoff = before.wakeCutoff;
+  others.wakeInterrupts = before.wakeInterrupts;
+  others.earlyAnswer = before.earlyAnswer;
   const std::string saved = serialize(before, true);
   return saved == serialize(others, true) && saved != serialize(after, true);
 }

@@ -1,25 +1,26 @@
 #include "platform/tc002/voice/VoiceRuntime.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "platform/posix/Files.h"
+#include "platform/posix/Time.h"
 #include "platform/tc002/voice/StreamClock.h"
+#include "system/Log.h"
 
 namespace awtrix::tc002::voice {
-VoiceRuntime::VoiceRuntime(std::string directory, VoiceSpeaker& speaker, MicrophonePort microphone)
+VoiceRuntime::VoiceRuntime(std::string directory, VoiceSpeaker& speaker, MicrophonePort microphone,
+                           std::function<void(MicrophoneMark)> startFrom)
     : config_(std::move(directory)),
       speaker_(speaker),
+      startFrom_(std::move(startFrom)),
       download_("/tmp", "awtrix-voice", {2 * 1024 * 1024, 15000, false, nullptr}),
       session_({[this](std::string bytes, bool binary) {
                   return socket_.send(std::move(bytes), binary);
                 },
                 [this] { socket_.cancel(); },
                 std::move(microphone),
-                [this](const std::string& target) {
-                  downloadGeneration_ =
-                      download_.start(config_.get().url, target);
-                  return true;
-                },
+                [this](const AssistSession::Answer& answer) { return speak(answer); },
                 [this] { stopSpeaker(); }}) {
   loaded_ = config_.load();
 }
@@ -30,7 +31,8 @@ void VoiceRuntime::receive(const StreamEvent& event, int64_t now) {
     return;
   }
   auto localized = event;
-  if (!localizeCaptureTime(event.hostAtMs, posix::monotonicMs(), now,
+  if (!event.fromHistory &&
+      !localizeCaptureTime(event.hostAtMs, posix::monotonicMs(), now,
                            localized.hostAtMs))
     localized.error = "Invalid or stale microphone timestamp";
   session_.receive(localized, now);
@@ -45,12 +47,39 @@ void VoiceRuntime::removePlaybackFile() {
 void VoiceRuntime::stopSpeaker() {
   download_.cancel();
   if (playing_) speaker_.stop();
-  playing_ = false;
+  playing_ = loading_ = false;
   removePlaybackFile();
+}
+bool VoiceRuntime::playsWhileLoading(bool earlyAnswer, const AssistSession::Answer& answer) {
+  if (!earlyAnswer) return false;
+  if (!answer.mime.empty()) return answer.mime == "audio/mpeg" || answer.mime == "audio/mp3";
+  const std::string path = answer.target.substr(0, answer.target.find('?'));
+  return path.size() > 4 && path.compare(path.size() - 4, 4, ".mp3") == 0;
+}
+net::FileDownload::Wait VoiceRuntime::waitFor(const AssistSession::Answer& answer) {
+  if (!answer.early) return {};
+  return {kEarlyAnswerMs, kEarlyQuietSec};
+}
+// Loads the answer and plays it, while it loads or once it is in. An early answer that cannot play
+// while it loads is declined: it comes again with tts-end.
+bool VoiceRuntime::speak(const AssistSession::Answer& answer) {
+  const bool early = config_.get().earlyAnswer;
+  const bool whileLoading = playsWhileLoading(early, answer);
+  if (answer.early && !whileLoading) return false;
+  downloadGeneration_ = download_.start(config_.get().url, answer.target, waitFor(answer));
+  answerAskedAt_ = posix::monotonicMs();
+  answerEarly_ = early;
+  loading_ = whileLoading && speaker_.playLoading(download_.progress());
+  if (answer.early && !loading_) {
+    download_.cancel();
+    return false;
+  }
+  playing_ = loading_;
+  return true;
 }
 void VoiceRuntime::cancel() {
   errorFeedback_ = false;
-  pendingStart_ = false;
+  pendingStart_ = resume_ = false;
   session_.cancel();
   voiceChannel_.reset();
 }
@@ -64,21 +93,43 @@ bool VoiceRuntime::updateConfig(std::string_view json, ConfigStore::Rejection& r
   loaded_ = true;
   return true;
 }
-bool VoiceRuntime::begin(int64_t now) {
+bool VoiceRuntime::begin(int64_t now, MicrophoneMark from) {
   if (!session_.ready() || !speaker_.available()) return false;
   if (!voiceChannel_) voiceChannel_ = speaker_.claimVoiceChannel();
   if (!voiceChannel_) return false;
   pendingStart_ = true;
   startAt_ = now;
+  from_ = from;
   overlay_.reset(now);
   return true;
 }
 void VoiceRuntime::endInput(int64_t now) {
   if (pendingStart_) {
-    pendingStart_ = false;
+    pendingStart_ = resume_ = false;
     voiceChannel_.reset();
   } else
     session_.endInput(now);
+}
+void VoiceRuntime::press(int64_t now) {
+  if (pendingStart_)
+    endInput(now);
+  else
+    session_.press(now);
+}
+bool VoiceRuntime::interruptible() const {
+  const Config& c = config_.get();
+  const AssistSession::State state = session_.state();
+  return homeAssistant() && c.wakeWord && c.wakeInterrupts && !pendingStart_ && !errorFeedback_ &&
+         (state == AssistSession::State::Processing || state == AssistSession::State::Speaking);
+}
+bool VoiceRuntime::interrupt(int64_t now, MicrophoneMark from) {
+  if (!interruptible() || !session_.stop()) return false;
+  logf("voice: the wake word stopped the answer");
+  // The voice channel stays claimed, so nothing else plays in between. The new request waits for the
+  // speaker to fall silent, as any start does.
+  if (!begin(now, from)) return false;
+  resume_ = true;
+  return true;
 }
 void VoiceRuntime::tick(int64_t now, bool allowed) {
   if (now >= feedbackUntil_) errorFeedback_ = false;
@@ -123,23 +174,45 @@ void VoiceRuntime::startPending(int64_t now) {
     endInput(now);
   else if (speaker_.quiet()) {
     pendingStart_ = false;
-    session_.begin(now);
+    // What was said since the request began goes along, so the question may follow the wake word
+    // at once. The hub replays it when Home Assistant lets the capture start.
+    if (startFrom_) startFrom_(from_);
+    session_.begin(now, resume_);
+    resume_ = false;
   }
 }
 void VoiceRuntime::pollDownload(int64_t now) {
   net::FileDownload::Result result;
   if (!download_.poll(result)) return;
-  if (result.generation == downloadGeneration_ &&
-      session_.state() == AssistSession::State::Speaking) {
-    playbackPath_ = std::move(result.path);
-    playing_ = result.success() && speaker_.play(playbackPath_);
-    if (!playing_) session_.playbackDone(false, now);
-  } else if (!result.path.empty())
-    ::unlink(result.path.c_str());
+  if (result.generation != downloadGeneration_ || !session_.answering()) {
+    if (!result.path.empty()) ::unlink(result.path.c_str());
+    return;
+  }
+  playbackPath_ = std::move(result.path);
+  const auto loaded = [&] {
+    std::size_t bytes = 0;
+    if (struct stat file{}; ::stat(playbackPath_.c_str(), &file) == 0) bytes = static_cast<std::size_t>(file.st_size);
+    logf("voice: answer loaded in %lld ms (%zu bytes)",
+         static_cast<long long>(answerAskedAt_ >= 0 ? now - answerAskedAt_ : -1), bytes);
+  };
+  if (loading_) {
+    // It plays already. After a failed download it ends where the bytes end, as a failed playback.
+    if (result.success()) loaded();
+    return;
+  }
+  playing_ = result.success() && speaker_.play(playbackPath_);
+  if (playing_) loaded();
+  if (!playing_) session_.playbackDone(false, now);
 }
 void VoiceRuntime::finishPlayback(int64_t now) {
   if (!playing_ || !speaker_.finished()) return;
-  playing_ = false;
+  if (loading_) {
+    // A download that ended just now still says how long it took; whatever it still does, the
+    // answer is over.
+    pollDownload(now);
+    download_.cancel();
+  }
+  playing_ = loading_ = false;
   session_.playbackDone(speaker_.heard(), now);
   removePlaybackFile();
 }
@@ -151,17 +224,33 @@ void VoiceRuntime::releaseVoiceChannel(int64_t now) {
   }
   voiceChannel_.reset();
 }
+VoiceOverlay::Phase VoiceRuntime::phaseFor(bool errorFeedback, bool pendingStart, AssistSession::State state,
+                                           bool answerHeard) {
+  using Phase = VoiceOverlay::Phase;
+  using State = AssistSession::State;
+  if (errorFeedback) return Phase::Error;
+  if (pendingStart) return Phase::Starting;
+  switch (state) {
+    case State::Listening: return Phase::Listening;
+    case State::Processing:
+    case State::Speaking: return answerHeard ? Phase::Speaking : Phase::Processing;
+    default: return Phase::Starting;
+  }
+}
 void VoiceRuntime::draw(Canvas& canvas, int64_t now) {
   if (!busy()) return;
   const auto state = session_.state();
-  using Phase = VoiceOverlay::Phase;
-  overlay_.draw(canvas,
-                errorFeedback_                              ? Phase::Error
-                : pendingStart_                             ? Phase::Starting
-                : state == AssistSession::State::Listening  ? Phase::Listening
-                : state == AssistSession::State::Speaking   ? Phase::Speaking
-                : state == AssistSession::State::Processing ? Phase::Processing
-                                                            : Phase::Starting,
-                now);
+  if (!session_.answering()) {
+    answerHeard_ = false;
+  } else if (!answerHeard_ && playing_ && speaker_.audible(now)) {
+    answerHeard_ = true;
+    if (answerAskedAt_ >= 0)
+      logf("voice: answer heard %lld ms after Home Assistant sent it",
+           static_cast<long long>(now - answerAskedAt_));
+    if (const int64_t ended = session_.questionEndedAt(); ended >= 0)
+      logf("voice: answer audible %lld ms after the question ended (early answer %s)",
+           static_cast<long long>(now - ended), answerEarly_ ? "on" : "off");
+  }
+  overlay_.draw(canvas, phaseFor(errorFeedback_, pendingStart_, state, answerHeard_), now);
 }
 }  // namespace awtrix::tc002::voice

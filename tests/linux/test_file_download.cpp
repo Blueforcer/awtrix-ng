@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -18,6 +19,7 @@
 #include "platform/posix/Files.h"
 using awtrix::net::FileDownload;
 using Failure = FileDownload::Failure;
+using Progress = awtrix::net::DownloadProgress::State;
 constexpr auto check = awtrix::test::require;
 template <class F>
 bool until(F done) {
@@ -63,6 +65,34 @@ int main() {
   server.Get("/missing", [](const auto&, auto& r) { r.status = 404; });
   server.Get("/nothing", [](const auto&, auto& r) { r.status = 204; });
   server.Get("/redirect", [](const auto&, auto& r) { r.set_redirect("/small"); });
+  std::atomic<bool> more{false};
+  server.Get("/trickle", [&](const auto&, auto& r) {
+    r.set_chunked_content_provider("audio/mpeg", [&](std::size_t offset, httplib::DataSink& sink) {
+      if (offset == 0) return sink.write("first-", 6);
+      while (!more) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (offset == 6) return sink.write("second", 6);
+      sink.done();
+      return true;
+    });
+  });
+  server.Get("/broken", [](const auto&, auto& r) {
+    r.set_chunked_content_provider("audio/mpeg", [](std::size_t offset, httplib::DataSink& sink) {
+      if (offset == 0) return sink.write("partial", 7);
+      return false;
+    });
+  });
+  // A sender that goes quiet for a while, as Home Assistant while its agent runs a tool.
+  server.Get("/pause", [](const auto&, auto& r) {
+    r.set_chunked_content_provider("audio/mpeg", [](std::size_t offset, httplib::DataSink& sink) {
+      if (offset == 0) return sink.write("before-", 7);
+      if (offset == 7) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        return sink.write("after", 5);
+      }
+      sink.done();
+      return true;
+    });
+  });
   server.Get("/slow", [&](const auto&, auto& r) {
     entered = true;
     while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -239,6 +269,60 @@ int main() {
         "new request cannot receive old completion");
   ::unlink(result.path.c_str());
 
+  // A download read while it loads: what is in so far, then all of it once it is done.
+  generation = download.start(origin, "/trickle");
+  auto progress = download.progress();
+  check(progress && progress->state() == Progress::Loading, "a download in progress says so");
+  check(until([&] { return progress->bytes() == 6; }), "its first block arrives");
+  uint8_t piece[16] = {};
+  check(progress->read(0, piece, sizeof piece) == 6 && std::memcmp(piece, "first-", 6) == 0 &&
+            progress->state() == Progress::Loading,
+        "and can be read while the rest still loads");
+  check(progress->read(6, piece, sizeof piece) == 0, "nothing past what arrived");
+  more = true;
+  check(until([&] { return progress->state() == Progress::Done; }) && progress->bytes() == 12,
+        "done with every byte");
+  check(progress->read(3, piece, sizeof piece) == 9 && std::memcmp(piece, "st-second", 9) == 0,
+        "read from anywhere");
+  check(until([&] { return download.poll(result); }) && result.success() && result.generation == generation,
+        "the file is the caller's as before");
+  check(!download.progress(), "the download lets go of its progress once its result is out");
+  ::unlink(result.path.c_str());
+  check(progress->read(0, piece, 12) == 12 && std::memcmp(piece, "first-second", 12) == 0,
+        "a reader that holds it reads on, also after the file is gone");
+  download.start(origin, "/broken");
+  progress = download.progress();
+  check(until([&] { return progress->state() != Progress::Loading; }) && progress->state() == Progress::Failed &&
+            progress->bytes() == 7,
+        "a download that breaks off says so and keeps what arrived");
+  check(progress->read(0, piece, sizeof piece) == 7 && std::memcmp(piece, "partial", 7) == 0,
+        "which can still be read");
+  check(until([&] { return download.poll(result); }) && result.failure == Failure::Network && result.path.empty(),
+        "and leaves no file");
+  more = false;
+  download.start(origin, "/trickle");
+  progress = download.progress();
+  const bool begun = until([&] { return progress->bytes() == 6; });
+  download.cancel();
+  more = true;
+  check(begun && progress->state() == Progress::Failed && !download.progress(),
+        "cancelling a download fails its progress at once");
+  check(!download.poll(result), "and leaves no result");
+  progress.reset();
+
+  FileDownload quiet("/tmp", "awtrix-test", {64 * 1024, 15000, false, nullptr, 1});
+  quiet.start(origin, "/pause");
+  progress = quiet.progress();
+  check(until([&] { return quiet.poll(result); }) && result.failure == Failure::Network &&
+            progress->state() == Progress::Failed && progress->bytes() == 7,
+        "a sender quiet for longer than the limit fails the download");
+  quiet.start(origin, "/pause", {0, 4});
+  check(until([&] { return quiet.poll(result); }) && result.success() &&
+            awtrix::posix::readText(result.path, content) && content == "before-after",
+        "a download allowed to wait longer gets all of it");
+  ::unlink(result.path.c_str());
+  progress.reset();
+
   std::atomic<std::size_t> asked{0};
   FileDownload followed("/tmp", "awtrix-test", {40 * 1024, 15000, true, [&](std::size_t more) {
                           asked += more;
@@ -262,6 +346,6 @@ int main() {
   server.stop();
   listener.join();
   std::puts(
-      "file download: private temporary files, limits, room, redirects, status, cancellation "
-      "and generations passed");
+      "file download: private temporary files, limits, room, redirects, status, cancellation, "
+      "generations, reading while it loads and a sender's pauses passed");
 }

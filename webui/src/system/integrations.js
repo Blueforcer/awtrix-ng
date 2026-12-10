@@ -76,6 +76,34 @@ function voiceSection(page){
   const wakeHint=el('span');
   const wake=mkSwitch(false,()=>store({wakeWord:wake.input.checked}));
   const wakeRow=actionRow(t('vcWake'),wakeHint,[wake.node]);
+  const WW='/api/v1/voice/wake-word';
+  const word=el('div',{class:'badge good'}),wordHint=el('span',null,t('vcWordH'));
+  const wordIn=el('input',{type:'file',accept:'.tflite,.json',multiple:'',style:'display:none'});
+  const wordUp=el('button',null,t('svUpload'));wordUp.addEventListener('click',()=>wordIn.click());
+  const wordBack=armable(el('button',{style:'display:none'},t('svBuiltin')),()=>sendWord('DELETE'));
+  const wordRow=actionRow(t('vcWord'),wordHint,[word,wordBack,wordUp,wordIn]);
+  let wordAsked=false;
+  const paintWord=w=>{
+    wordHint.replaceChildren(w.error?t('vcWordBad').replace('{s}',w.error):t('vcWordH'));
+    warn(wordHint,!!w.error);
+  };
+  wordIn.addEventListener('change',()=>{
+    const files=[...wordIn.files];wordIn.value='';
+    if(!files.length)return;
+    const model=files.find(f=>/\.tflite$/i.test(f.name)),settings=files.find(f=>/\.json$/i.test(f.name));
+    if(files.length!==2||!model||!settings)return toast(t('vcWordPick'),false);
+    const fd=new FormData();fd.append('model',model,model.name);fd.append('settings',settings,settings.name);
+    sendWord('POST',fd);
+  });
+  async function sendWord(method,body){
+    wordUp.disabled=true;
+    try{
+      paintWord((await api(WW,{method,body,headers:{'X-Awtrix-Voice':'1'},timeout:60000})).data);
+      toast(t('saved'));
+    }catch(e){toastErr(e);}
+    wordUp.disabled=false;
+    try{await load();}catch(e){}
+  }
   const sens=el('select',{'aria-label':t('vcSens')},['low','normal','high','custom'].map(v=>el('option',{value:v},t('vcSens'+v))));
   const cut=el('input',{type:'number',min:'0.3',max:'0.99',step:'0.01',placeholder:'0.30–0.99','aria-label':t('vcCut')});
   let custom=false;
@@ -92,6 +120,10 @@ function voiceSection(page){
     else toast(t('vcfwakeCutoff'),false);
   });
   const sensRow=actionRow(t('vcSens'),t('vcSensH'),[sens]),cutRow=actionRow(t('vcCut'),t('vcCutH'),[cut]);
+  const stop=mkSwitch(true,()=>store({wakeInterrupts:stop.input.checked}));
+  const stopRow=actionRow(t('vcStop'),t('vcStopH'),[stop.node]);
+  const early=mkSwitch(true,()=>store({earlyAnswer:early.input.checked}));
+  const earlyRow=actionRow(t('vcEarly'),t('vcEarlyH'),[early.node]);
   const url=el('input',{type:'text',inputmode:'url',autocomplete:'off',spellcheck:'false',placeholder:'http://homeassistant.local:8123','aria-label':t('vcUrl')});
   const token=el('input',{type:'password',autocomplete:'new-password',spellcheck:'false','aria-label':t('vcToken')});
   const clear=armable(el('button',null,t('seRemove')),()=>store({clearToken:true}));
@@ -156,11 +188,23 @@ function voiceSection(page){
     if(cutoff)custom=false;
     sens.value=cutoff||custom?'custom':c.wakeSensitivity;
     if(cutoff&&document.activeElement!==cut)cut.value=c.wakeCutoff;
-    wakeHint.replaceChildren(t(waiting?'vcWakeWait':'vcWakeH'));
+    const name=typeof d.wakeWordName==='string'?d.wakeWordName:'';
+    wakeHint.replaceChildren(waiting?t('vcWakeWait'):t('vcWakeH').replace('{w}',name||'Hey AWTRIX'));
     warn(wakeHint,waiting);
     show([wakeRow],hears);
+    const words=hears&&c.wakeWord&&!!name;
+    show([wordRow],words);
+    if(words){
+      word.replaceChildren(name+(d.wakeWordUploaded?'':' · '+t('svBuiltinTag')));
+      wordBack.style.display=d.wakeWordUploaded?'':'none';
+      if(!wordAsked){wordAsked=true;api(WW,{timeout:4000}).then(r=>paintWord(r.data),()=>{});}
+    }
     show([sensRow],hears&&c.wakeWord);
     show([cutRow],hears&&c.wakeWord&&sens.value==='custom');
+    stop.input.checked=c.wakeInterrupts!==false;
+    show([stopRow],ha&&hears&&c.wakeWord);
+    early.input.checked=c.earlyAnswer!==false;
+    show([earlyRow],ha&&setUp);
     show([box],ha);
     const want=ha&&(!setUp||(!linked&&!!d.error))?true:linked?false:opened;
     if(want!==opened&&!box.contains(document.activeElement?.closest('input'))){opened=want;box.open=want;}
@@ -200,7 +244,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,sensRow,cutRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

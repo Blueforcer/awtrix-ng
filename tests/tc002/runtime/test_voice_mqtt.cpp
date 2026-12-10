@@ -53,5 +53,43 @@ int main() {
   check(text(button, "cmd_t") == std::string("~/") + voice::kStartTopic, "the button sends the start command");
   check(text(button, "uniq_id") == "uid1_assist", "the button has its own id");
 
-  std::puts("voice mqtt: start command, refusal, foreign topics and the Home Assistant button passed");
+  using State = voice::AssistSession::State;
+  check(std::string(voice::assistState(true, State::Ready, true)) == "listening",
+        "the wake word counts as listening before the request runs");
+  check(std::string(voice::assistState(false, State::Starting, true)) == "listening" &&
+            std::string(voice::assistState(false, State::Listening, true)) == "listening",
+        "starting and recording are listening");
+  check(std::string(voice::assistState(false, State::Processing, true)) == "processing", "thinking is processing");
+  check(std::string(voice::assistState(false, State::Speaking, true)) == "responding", "the answer is responding");
+  check(std::string(voice::assistState(false, State::Ready, true)) == "error",
+        "busy without a request is the error on screen");
+  check(std::string(voice::assistState(false, State::Ready, false)) == "idle" &&
+            std::string(voice::assistState(false, State::Error, false)) == "idle" &&
+            std::string(voice::assistState(false, State::Offline, false)) == "idle" &&
+            std::string(voice::assistState(false, State::Connecting, false)) == "idle",
+        "a clock that waits, failed earlier or has no connection is idle");
+
+  voice::StateReport report;
+  check(!report.due("idle", false), "nothing is published while offline");
+  check(report.due("idle", true), "the first state after connecting is published");
+  check(!report.due("idle", true), "an unchanged state is not published again");
+  check(report.due("listening", true) && report.due("idle", true), "every change is published");
+  check(!report.due("idle", false) && report.due("idle", true), "a reconnect publishes the state again");
+
+  const ha::Entity both[] = {voice::kStartButton, voice::kStateSensor};
+  ctx.platformEntities = both;
+  ctx.platformEntityCount = 2;
+  ha::StringSink twoSink;
+  ha::emit(ctx, twoSink);
+  const api::JsonReader cmps = api::memberValue(api::JsonReader{std::string_view(twoSink.str)}, "cmps");
+  const api::JsonReader sensor = api::memberValue(cmps, "voice");
+  check(text(sensor, "p") == "sensor" && text(sensor, "dev_cla") == "enum", "Home Assistant shows an enum sensor");
+  check(text(sensor, "stat_t") == std::string("~/") + voice::kStateTopic, "the sensor reads the state topic");
+  check(text(sensor, "uniq_id") == "uid1_voice", "the sensor has its own id");
+  check(twoSink.str.find("\"ops\":[\"idle\",\"listening\",\"processing\",\"responding\",\"error\"]") !=
+            std::string::npos,
+        "the sensor lists every state");
+  check(text(api::memberValue(cmps, "assist"), "p") == "button", "the button stays next to it");
+
+  std::puts("voice mqtt: start command, refusal, foreign topics, the Home Assistant button and the assist state passed");
 }
