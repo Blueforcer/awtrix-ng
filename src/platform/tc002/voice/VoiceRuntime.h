@@ -65,6 +65,7 @@ class VoiceRuntime : public AssistantRouter::Voice {
   static net::FileDownload::Wait waitFor(const AssistSession::Answer& answer);
   const ConfigStore& config() const { return config_; }
   const AssistSession& session() const { return session_; }
+  const VoiceOverlay& overlay() const { return overlay_; }
   bool loaded() const { return loaded_; }
   bool updateConfig(std::string_view json, ConfigStore::Rejection& rejection);
   // Plays the tone that confirms a command, in place of Home Assistant's answer; the session asks for
@@ -93,6 +94,10 @@ class VoiceRuntime : public AssistantRouter::Voice {
   int64_t reconnectAt_ = 0;
   int64_t startAt_ = 0;
   int64_t feedbackUntil_ = 0;
+  // The overlay was on screen in the last frame, in that phase; when its closing began.
+  bool shown_ = false;
+  VoiceOverlay::Phase shownPhase_ = VoiceOverlay::Phase::Starting;
+  int64_t closingAt_ = -1;
   bool errorFeedback_ = false;
   bool loaded_ = false, playing_ = false, pendingStart_ = false;
   // The pending start resumes the conversation of the answer the wake word stopped.

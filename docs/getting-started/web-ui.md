@@ -670,7 +670,9 @@ chooses between Home Assistant's spoken answer and a short tone, everywhere or o
 you tick. **Report questions and answers over MQTT** sends each question and its answer to the
 broker, for [a log in Home Assistant](../guides/voice.md#keep-a-log-of-questions-and-answers).
 **Keep listening after AI answers** lets the clock listen for a reply after every answer of an AI
-agent, [also when it asks nothing](../guides/voice.md#keep-listening-after-ai-answers). See
+agent, [also when it asks nothing](../guides/voice.md#keep-listening-after-ai-answers). **Look**
+chooses what the display shows while Home Assistant listens, thinks and answers: the
+[Home Assistant house or two eyes](../guides/voice.md#talk-to-it). See
 [Voice assistant](../guides/voice.md).
 
 ### iPhone

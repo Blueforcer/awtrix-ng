@@ -15,6 +15,11 @@ constexpr std::string_view kAssistantOff = "off", kHomeAssistant = "ha", kAssist
 enum class Confirm { Speech, Tone, Areas };
 const char* confirmName(Confirm confirm);
 bool parseConfirm(std::string_view text, Confirm& out);
+// What the clock shows while Home Assistant listens, thinks and answers: the house of the Home
+// Assistant logo, which wakes up into a face, or two warm eyes.
+enum class Look { House, Eyes };
+const char* lookName(Look look);
+bool parseLook(std::string_view text, Look& out);
 // The chosen areas: at most kMaxConfirmAreas of Home Assistant's area ids, each at most
 // kMaxAreaIdBytes long.
 constexpr std::size_t kMaxConfirmAreas = 32, kMaxAreaIdBytes = 64;
@@ -34,12 +39,13 @@ struct Config {
   // Listen again after every answer of the conversation agent, also one that asks nothing. Off by
   // default: talk in the room would reach the agent unless Home Assistant pauses the media.
   bool listenAfterAgent = false;
+  Look look = Look::House;
   Confirm confirm = Confirm::Speech;
   // Home Assistant's area ids for Confirm::Areas, without repeats.
   std::vector<std::string> confirmAreas{};
 };
 // Whether only settings changed that keep the connection: the wake word's, earlyAnswer,
-// reportExchanges and listenAfterAgent. Not the confirmation: its areas load on connecting.
+// reportExchanges, listenAfterAgent and look. Not the confirmation: its areas load on connecting.
 bool onlyWakeChanged(const Config& before, const Config& after);
 // An origin only: credentials, paths, queries and fragments are rejected.
 bool parseOrigin(std::string_view url, WebSocket::Endpoint& endpoint);

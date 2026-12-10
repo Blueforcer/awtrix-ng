@@ -128,6 +128,10 @@ function voiceSection(page){
   const reportRow=actionRow(t('vcReport'),t('vcReportH'),[report.node]);
   const listen=mkSwitch(false,()=>store({listenAfterAgent:listen.input.checked}));
   const listenRow=actionRow(t('vcListen'),t('vcListenH'),[listen.node]);
+  const LOOK=['house','eyes'];
+  const look=el('select',{'aria-label':t('vcLook')},LOOK.map(v=>el('option',{value:v},t('vcLook'+v))));
+  look.addEventListener('change',()=>store({look:look.value}));
+  const lookRow=actionRow(t('vcLook'),t('vcLookH'),[look]);
   const CONFIRM=['speech','tone','areas'];
   const confirm=el('select',{'aria-label':t('vcConfirm')},CONFIRM.map(v=>el('option',{value:v},t('vcConfirm'+v))));
   confirm.addEventListener('change',()=>store({confirm:confirm.value}));
@@ -243,6 +247,8 @@ function voiceSection(page){
     show([reportRow],ha&&setUp);
     listen.input.checked=c.listenAfterAgent===true;
     show([listenRow],ha&&setUp);
+    look.value=LOOK.includes(c.look)?c.look:'house';
+    show([lookRow],ha&&setUp);
     confirm.value=CONFIRM.includes(c.confirm)?c.confirm:'speech';
     show([confirmRow],ha&&setUp);
     paintAreas(d);
@@ -286,7 +292,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,reportRow,listenRow,confirmRow,areasRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,reportRow,listenRow,lookRow,confirmRow,areasRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

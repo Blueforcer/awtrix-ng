@@ -39,7 +39,7 @@ function voiceMock(window, vc) {
     if (body.clearToken) next.tokenSet = false;
     if (body.token) next.tokenSet = true;
     if (vc.reject) return new Response(JSON.stringify({ error: { code: 'validationFailed', field: vc.reject, message: 'invalid value' } }), { status: 422 });
-    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'wakeInterrupts', 'earlyAnswer', 'reportExchanges', 'listenAfterAgent', 'confirm', 'confirmAreas', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
+    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'wakeInterrupts', 'earlyAnswer', 'reportExchanges', 'listenAfterAgent', 'look', 'confirm', 'confirmAreas', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
     return new Response('{"ok":true}');
   };
   return log;
@@ -47,7 +47,7 @@ function voiceMock(window, vc) {
 
 function state(overrides = {}) {
   return { state: 'offline', error: '', lastError: '', pipelines: [], areas: [], areasError: '', wakeWordAvailable: true, wakeListening: false, assistantApps: [], ...overrides,
-    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, wakeInterrupts: true, earlyAnswer: true, reportExchanges: false, listenAfterAgent: false, confirm: 'speech', confirmAreas: [], url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
+    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, wakeInterrupts: true, earlyAnswer: true, reportExchanges: false, listenAfterAgent: false, look: 'house', confirm: 'speech', confirmAreas: [], url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
 }
 
 const ready = (overrides = {}) => state({ state: 'ready', pipelines: PIPES, ...overrides, config: { ...HA, ...overrides.config } });
@@ -72,6 +72,7 @@ async function open(voice, vc) {
   const report = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcReport')))?.querySelector('input[type=checkbox]');
   const listen = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcListen')))?.querySelector('input[type=checkbox]');
   const confirmSel = sec && sec.querySelector('select[aria-label="' + tr('vcConfirm') + '"]');
+  const lookSel = sec && sec.querySelector('select[aria-label="' + tr('vcLook') + '"]');
   const areasRow = sec && [...sec.querySelectorAll('.frow')].find(r => r.querySelector('.days'));
   const wordIn = sec && sec.querySelector('input[type=file]'), wordRow = wordIn && wordIn.closest('.frow');
   return { window, log, vc, sec, tr, shown, status,
@@ -85,6 +86,7 @@ async function open(voice, vc) {
     stop, stopHint: stop && stop.closest('.frow').querySelector('.help'),
     report, reportHint: report && report.closest('.frow').querySelector('.help'),
     listen, listenHint: listen && listen.closest('.frow').querySelector('.help'),
+    look: lookSel, lookHint: lookSel && lookSel.closest('.frow').querySelector('.help'),
     confirm: confirmSel, areasRow, areasHint: areasRow && areasRow.querySelector('.help'),
     areaBoxes: () => [...(areasRow ? areasRow.querySelectorAll('label.daybox') : [])].map(l => ({ name: l.textContent, box: l.querySelector('input') })),
     wordIn, word: wordRow && wordRow.querySelector('.badge'), wordHint: wordRow && wordRow.querySelector('.help'),
@@ -422,6 +424,48 @@ async function listenAfterAgent() {
 
   await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
     assert.equal(c.shown(c.listen), false, 'nor when an app answers');
+  });
+}
+
+// What the clock shows while Home Assistant listens, thinks and answers: the house of its logo by
+// default, or eyes. The choice saves at once and only itself.
+async function lookChoice() {
+  await card(ready(), async c => {
+    assert.ok(c.look, 'the choice is there');
+    assert.deepEqual([...c.look.options].map(o => [o.value, o.textContent]), [['house', c.tr('vcLookhouse')], ['eyes', c.tr('vcLookeyes')]],
+      'the Home Assistant house or eyes');
+    for (const k of ['vcLook', 'vcLookH', 'vcLookhouse', 'vcLookeyes', 'vcflook']) assert.notEqual(c.tr(k), k, k + ' has a text');
+    assert.equal(c.lookHint.textContent, c.tr('vcLookH'), 'with a hint');
+    assert.equal(c.shown(c.look), true, 'with Home Assistant set up');
+    assert.equal(c.look.value, 'house', 'the house by default');
+    await pick(c, c.look, 'eyes');
+    assert.deepEqual(c.posts().map(p => p.body), [{ look: 'eyes' }], 'the choice saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.look.value, 'eyes', 'and shows what the device has');
+    assert.equal(c.confirm.value, 'speech', 'the confirmation is another choice');
+  });
+
+  await card(ready({ config: { look: 'eyes' } }), async c => {
+    assert.equal(c.look.value, 'eyes', 'as the device has it');
+  });
+
+  await card(ready({ config: { look: 'robot' } }), async c => {
+    assert.equal(c.look.value, 'house', 'an unknown look shows as the house');
+  });
+
+  await card(state(), async c => {
+    assert.equal(c.shown(c.look), false, 'not before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
+    assert.equal(c.shown(c.look), false, 'nor when an app answers, which draws itself');
+  });
+
+  await card(ready(), async c => {
+    c.vc.reject = 'look';
+    await pick(c, c.look, 'eyes');
+    assert.equal(c.toast(), c.tr('vcflook'), 'a refused choice says why');
+    assert.equal(c.look.value, 'house', 'and shows what the device kept');
   });
 }
 
@@ -864,6 +908,7 @@ async function reasons() {
   await reportExchanges();
   await listenAfterAgent();
   await wakeInterrupts();
+  await lookChoice();
   await confirmCommands();
   await ownWord();
   await customCutoff();
@@ -871,5 +916,5 @@ async function reasons() {
   await removeToken();
   await assistant();
   await reasons();
-  console.log('voice-card: gating, setup from scratch, states and reasons, wake word, confirming commands, own word, custom cutoff, saving, confirmed token removal, assistant choice and reason texts passed');
+  console.log('voice-card: gating, setup from scratch, states and reasons, wake word, the look, confirming commands, own word, custom cutoff, saving, confirmed token removal, assistant choice and reason texts passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -66,6 +66,7 @@ VoiceRuntime::VoiceRuntime(std::string directory, VoiceSpeaker& speaker, Microph
                 [this] { stopSpeaker(); },
                 [this] { return chime(); }}) {
   loaded_ = config_.load();
+  overlay_.setLook(config_.get().look);
   tonePath_ = std::move(directory) + kToneFile;
 }
 VoiceRuntime::~VoiceRuntime() { cancel(); }
@@ -154,8 +155,9 @@ bool VoiceRuntime::updateConfig(std::string_view json, ConfigStore::Rejection& r
     reconnectAt_ = 0;
   }
   // The session reads this setting itself, and a change of it keeps the connection: the session
-  // takes it here rather than when it connects.
+  // takes it here rather than when it connects. The overlay takes the look here too.
   session_.setListenAfterAgent(config_.get().listenAfterAgent);
+  overlay_.setLook(config_.get().look);
   loaded_ = true;
   return true;
 }
@@ -304,7 +306,18 @@ VoiceOverlay::Phase VoiceRuntime::phaseFor(bool errorFeedback, bool pendingStart
   }
 }
 void VoiceRuntime::draw(Canvas& canvas, int64_t now) {
-  if (!busy()) return;
+  using Phase = VoiceOverlay::Phase;
+  if (!busy()) {
+    // A conversation that ended well closes (the eyes shut, the house leaves at once); an error
+    // ends by itself. The closing holds nothing up: the knob and the wake word work meanwhile.
+    if (shown_ && shownPhase_ != Phase::Error) closingAt_ = now;
+    shown_ = false;
+    if (closingAt_ >= 0 && now - closingAt_ < VoiceOverlay::kClosingMs)
+      overlay_.draw(canvas, Phase::Closing, now);
+    else
+      closingAt_ = -1;
+    return;
+  }
   const auto state = session_.state();
   if (!session_.answering()) {
     answerHeard_ = false;
@@ -317,6 +330,15 @@ void VoiceRuntime::draw(Canvas& canvas, int64_t now) {
       logf("voice: answer audible %lld ms after the question ended (early answer %s)",
            static_cast<long long>(now - ended), answerEarly_ ? "on" : "off");
   }
-  overlay_.draw(canvas, phaseFor(errorFeedback_, pendingStart_, state, answerHeard_), now);
+  const Phase phase = phaseFor(errorFeedback_, pendingStart_, state, answerHeard_);
+  if (phase == Phase::Speaking) {
+    // The eyes follow the answer as it is heard; the house talks on a rhythm of its own.
+    float level = 0;
+    overlay_.speech(speaker_.level(now, level) ? level : -1.f, now);
+  }
+  shown_ = true;
+  shownPhase_ = phase;
+  closingAt_ = -1;
+  overlay_.draw(canvas, phase, now);
 }
 }  // namespace awtrix::tc002::voice

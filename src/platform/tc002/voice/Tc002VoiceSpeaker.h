@@ -20,6 +20,12 @@ class Tc002VoiceSpeaker final : public VoiceSpeaker {
   bool finished() const override { return !speaker_.available() || speaker_.voiceFinished(); }
   bool heard() const override { return speaker_.voiceHeard(); }
   bool audible(int64_t now) const override { return speaker_.voiceAudible(now); }
+  bool level(int64_t now, float& out) override {
+    if (!speaker_.available()) return false;
+    audio::FrameStats stats;
+    out = speaker_.analysis(now, stats) ? stats.level / 255.f : 0.f;
+    return true;
+  }
 
  private:
   Tc002Speaker& speaker_;

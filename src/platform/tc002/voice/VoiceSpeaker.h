@@ -28,6 +28,8 @@ class VoiceSpeaker {
   // Whether what plays can be heard by now: false while it waits in the speaker's queue. A speaker
   // that cannot tell answers heard().
   virtual bool audible(int64_t /*now*/) const { return heard(); }
+  // How loud what plays is as it is heard, 0 to 1; false when this speaker cannot tell.
+  virtual bool level(int64_t /*now*/, float& /*out*/) { return false; }
 };
 
 }

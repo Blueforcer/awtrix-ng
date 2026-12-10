@@ -96,8 +96,20 @@ Its settings stay saved, so picking **Home Assistant** again is enough.
 
 1. **Hold** the knob for half a second. The Home Assistant house appears on the display. You can let
    go now.
-2. Speak once the house opens its mouth wide.
+2. Speak once the house opens its mouth wide. The bars beside it move with your voice.
 3. Stop talking. Home Assistant hears that you have finished and answers through the speaker.
+
+While Home Assistant works on it, the house thinks in a cloud. While it answers, it talks, and arcs
+leave its mouth. Afterwards the clock comes back.
+
+**Look** under **System → Voice assistant** decides what the display shows meanwhile. It takes
+effect at once:
+
+- **Home Assistant house** (the default): the house of the Home Assistant logo wakes up into a face,
+  as described above.
+- **Eyes**: two warm eyes open on the display. Speak once they stand open. While Home Assistant works
+  on it, the eyes turn into rings with a light running round them. While it answers, they smile and
+  move with the voice. Afterwards they close and the clock comes back.
 
 The answer plays at the alert volume, `alertVolume`, as a share of the master volume. A radio
 station that was playing comes back afterwards. See [Volume](sounds.md#volume).
@@ -122,8 +134,8 @@ to play, not the work Home Assistant does. If Home Assistant cannot list its are
 what lies in them, the hint under the areas says so, and every answer is spoken.
 
 Home Assistant listens for about 15 seconds at most. To finish sooner, press the knob briefly. A
-short press before the house opens its mouth cancels the request. While Home Assistant works on the
-answer or speaks it, a short press stops it, and the clock does not listen again.
+short press before you can speak cancels the request. While Home Assistant works on the answer or
+speaks it, a short press stops it, and the clock does not listen again.
 
 Turning the knob still opens the bars for brightness and volume, and a short press switches
 between them while the bars are shown, as described in
@@ -136,7 +148,7 @@ every call, and it can start by mistake now and then.
 
 1. In the web UI, go to **System → Voice assistant** and switch on **Wake word**. It takes effect at
    once. The switch appears once an assistant is chosen and set up.
-2. Say "Hey AWTRIX". The Home Assistant house appears on the display.
+2. Say "Hey AWTRIX". The display shows that the clock listens.
 3. Ask straight away. With Home Assistant, what you say right after the word goes along: the clock
    sends it from the moment it heard the word.
 

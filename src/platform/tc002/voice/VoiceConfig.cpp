@@ -92,6 +92,7 @@ std::string serialize(const Config& c, bool secret) {
   else w.memberNull("wakeCutoff");
   w.member("wakeInterrupts", c.wakeInterrupts).member("earlyAnswer", c.earlyAnswer);
   w.member("reportExchanges", c.reportExchanges).member("listenAfterAgent", c.listenAfterAgent);
+  w.member("look", lookName(c.look));
   w.member("confirm", confirmName(c.confirm)).key("confirmAreas").beginArray();
   for (const std::string& area : c.confirmAreas) w.value(area);
   w.endArray();
@@ -119,6 +120,8 @@ const char* applyConfig(std::string_view json, Config& c) {
   if (!boolField(r, "earlyAnswer", c.earlyAnswer)) return "earlyAnswer";
   if (!boolField(r, "reportExchanges", c.reportExchanges)) return "reportExchanges";
   if (!boolField(r, "listenAfterAgent", c.listenAfterAgent)) return "listenAfterAgent";
+  std::string look{lookName(c.look)};
+  if (!stringField(r, "look", look, 8) || !parseLook(look, c.look)) return "look";
   std::string confirm{confirmName(c.confirm)};
   if (!stringField(r, "confirm", confirm, 8) || !parseConfirm(confirm, c.confirm)) return "confirm";
   if (!areasField(r, c.confirmAreas)) return "confirmAreas";
@@ -156,6 +159,24 @@ bool parseConfirm(std::string_view text, Confirm& out) {
   for (Confirm confirm : {Confirm::Speech, Confirm::Tone, Confirm::Areas}) {
     if (text == confirmName(confirm)) {
       out = confirm;
+      return true;
+    }
+  }
+  return false;
+}
+const char* lookName(Look look) {
+  switch (look) {
+    case Look::Eyes:
+      return "eyes";
+    case Look::House:
+      break;
+  }
+  return "house";
+}
+bool parseLook(std::string_view text, Look& out) {
+  for (Look look : {Look::House, Look::Eyes}) {
+    if (text == lookName(look)) {
+      out = look;
       return true;
     }
   }
@@ -206,6 +227,7 @@ bool onlyWakeChanged(const Config& before, const Config& after) {
   others.earlyAnswer = before.earlyAnswer;
   others.reportExchanges = before.reportExchanges;
   others.listenAfterAgent = before.listenAfterAgent;
+  others.look = before.look;
   const std::string saved = serialize(before, true);
   return saved == serialize(others, true) && saved != serialize(after, true);
 }

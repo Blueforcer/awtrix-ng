@@ -349,6 +349,20 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
   check(sent(response) == 422 && has(response, R"("field":"listenAfterAgent")") &&
             rig.runtime.session().listenAfterAgent(),
         "it takes only true or false as well: " + response.body);
+  using tc002::voice::Look;
+  check(has(rig.call("GET", "/api/v1/voice"), R"("look":"house")") && rig.runtime.overlay().look() == Look::House,
+        "the clock shows the Home Assistant house at first");
+  response = rig.call("POST", "/api/v1/voice", R"({"look":"eyes"})");
+  rig.runtime.tick(1001, true);
+  check(sent(response) == 200 && rig.probes() == 1 && !has(rig.call("GET", "/api/v1/voice"), R"("state":"offline")") &&
+            has(rig.call("GET", "/api/v1/voice"), R"("look":"eyes")") && rig.runtime.overlay().look() == Look::Eyes,
+        "choosing the eyes keeps the connection, is shown and reaches the overlay");
+  for (const char* bad : {R"({"look":"blue"})", R"({"look":5})"}) {
+    response = rig.call("POST", "/api/v1/voice", bad);
+    check(sent(response) == 422 && has(response, R"("field":"look")") && rig.runtime.overlay().look() == Look::Eyes,
+          "a look it does not know is refused: " + response.body);
+  }
+  check(Rig(root, true).runtime.overlay().look() == Look::Eyes, "a clock that starts again shows the eyes at once");
   check(has(rig.call("GET", "/api/v1/voice"), R"("wakeInterrupts":true)") && rig.runtime.wakeInterrupts(),
         "the wake word stops the answer at first");
   response = rig.call("POST", "/api/v1/voice", R"({"wakeInterrupts":false})");

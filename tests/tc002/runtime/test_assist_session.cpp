@@ -332,6 +332,52 @@ void listenAfterAgentSetting() {
   ::rmdir(folder);
 }
 
+// The look of the overlay: the Home Assistant house by default, or the eyes.
+void lookSetting() {
+  char folder[] = "/tmp/voice-look-XXXXXX";
+  check(::mkdtemp(folder) != nullptr, "a private folder");
+  const std::string path = std::string(folder) + "/voice.json";
+  {
+    ConfigStore store(folder);
+    ConfigStore::Rejection rejection;
+    check(store.load() && store.get().look == Look::House &&
+              store.publicJson().find(R"("look":"house")") != std::string::npos,
+          "a fresh clock shows the Home Assistant house, and says so");
+    check(store.update(R"({"look":"eyes"})", rejection) && store.get().look == Look::Eyes &&
+              store.publicJson().find(R"("look":"eyes")") != std::string::npos,
+          "the eyes are chosen and shown");
+    for (const char* bad : {R"({"look":"blue"})", R"({"look":"House"})", R"({"look":""})", R"({"look":5})",
+                            R"({"look":true})", R"({"look":null})", R"({"look":["eyes"]})"}) {
+      rejection = {};
+      check(!store.update(bad, rejection) && rejection.field == "look" && store.get().look == Look::Eyes,
+            std::string("refused: ") + bad);
+    }
+    check(store.update(R"({"wakeWord":true})", rejection) && store.get().look == Look::Eyes,
+          "a request without it keeps it");
+    Config house = store.get();
+    house.look = Look::House;
+    check(onlyWakeChanged(store.get(), house), "it is no connection setting");
+  }
+  {
+    ConfigStore saved(folder);
+    ConfigStore::Rejection rejection;
+    check(saved.load() && saved.get().look == Look::Eyes, "the eyes stay after a restart");
+    check(saved.update(R"({"look":"house"})", rejection) && saved.get().look == Look::House &&
+              saved.publicJson().find(R"("look":"house")") != std::string::npos,
+          "and the house comes back");
+  }
+  {
+    ConfigStore saved(folder);
+    check(saved.load() && saved.get().look == Look::House, "the house stays after a restart too");
+  }
+  std::ofstream(path, std::ios::trunc) << R"({"enabled":true,"url":"http://ha:8123","token":"t"})";
+  ::chmod(path.c_str(), 0600);
+  ConfigStore older(folder);
+  check(older.load() && older.get().look == Look::House, "a file from before the setting shows the house");
+  check(older.erase(), "erase");
+  ::rmdir(folder);
+}
+
 void savedFilesKeepTheirMeaning() {
   struct Shape {
     const char* file;
@@ -1406,6 +1452,7 @@ int main() {
   wakeInterruptsSetting();
   reportExchangesSetting();
   listenAfterAgentSetting();
+  lookSetting();
   confirmSetting();
   aToneConfirmsACommand();
   aToneInChosenAreas();

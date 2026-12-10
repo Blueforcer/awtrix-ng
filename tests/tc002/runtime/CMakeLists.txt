@@ -42,6 +42,8 @@ add_awtrix_test(NAME tc002-voice-scripting SOURCES test_voice_scripting.cpp
   TIMEOUT 120)
 add_awtrix_test(NAME tc002-voice-overlay SOURCES test_voice_overlay.cpp
   "${TC002_DIR}/voice/VoiceOverlay.cpp" LIBRARIES awtrix_core)
+# The test compares hashes of the frames it draws: -O2, without fused multiply-adds.
+target_compile_options(tc002-voice-overlay-test PRIVATE ${TC002_EXACT_FLOAT_OPTIONS})
 add_executable(tc002-voice-websocket-probe test_voice_websocket.cpp)
 target_link_libraries(tc002-voice-websocket-probe PRIVATE tc002_voice_net awtrix_warnings)
 add_awtrix_test(NAME tc002-voice-websocket COMMAND "${Python3_EXECUTABLE}"

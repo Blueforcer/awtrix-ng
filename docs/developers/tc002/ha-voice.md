@@ -48,10 +48,12 @@ MQTT and the API open the app instead ([A trigger](voice-module.md#a-trigger)).
   settings panel, stops competing playback and waits for the speaker's stop acknowledgement.
   Letting go afterwards ends nothing. A detected wake word starts a request the same way
   ([Wake word](wake-word.md)).
-- The Home Assistant house on the panel wakes up into a face. With the wake word the question may
-  follow at once (see [Wake word](wake-word.md)); after a hold the user speaks when the house opens
-  its mouth and the level bars appear. While the house smiles next to a row of dim dots, Home
-  Assistant is preparing recognition and no microphone audio is captured yet.
+- The overlay shows that the clock listens, in the look the `look` setting chooses (see
+  `VoiceOverlay` below): the Home Assistant house wakes up into a face and opens its mouth as level
+  bars appear, or two eyes open and arcs that move towards them show what the microphone hears. With
+  the wake word the question may follow at once (see [Wake word](wake-word.md)); after a hold the
+  user speaks once the house opens its mouth or the eyes stand open. While the house smiles next to a
+  row of dim dots, Home Assistant is preparing recognition and no microphone audio is captured yet.
 - The run request asks Home Assistant to clean the recording before speech detection and
   transcription: `noise_suppression_level` 2 of 4 and `auto_gain_dbfs` 31 (`kNoiseSuppressionLevel`,
   `kAutoGainDbfs`). The clock sends its microphone unprocessed. Home Assistant runs speex on it, and
@@ -100,16 +102,32 @@ The answer is an alert and plays at the alert volume, as MP3 (MPEG-1, 2 or 2.5 L
 44.1 or 48 kHz). A station that was playing comes back afterwards, and so does app music, from its
 start; `Tc002AudioSink` holds both back while Voice owns the speaker. Effects that Voice interrupted
 do not come back. The panel returns to the app when the speaker has actually finished, not at Home
-Assistant's `run-end`. A failed interaction briefly shows the house with crossed eyes and an orange
-exclamation mark and is never replayed.
+Assistant's `run-end`. After an interaction that ended well, the house leaves the panel to the app at
+once, and the eyes close while the app fades back in (`VoiceOverlay::kClosingMs`, 800 ms); the knob
+and the wake word work meanwhile. A failed interaction briefly shows the house with crossed eyes and
+an orange exclamation mark, or crossed eyes that shake and fade back to the app, and is never
+replayed.
 
-`VoiceOverlay` draws the native 52 x 16 panel without I/O or allocations: the house from the Home
-Assistant logo in columns 0 to 14, the phase in columns 17 to 51. The listening bars follow the
-DC-rejected RMS envelope of validated microphone blocks, with fast attack, gentle decay and slow
-motion during silence; loud input lifts the house by one pixel. The overlay keeps eleven scalar
-levels, not PCM. Processing shows a thought cloud with bouncing dots; during the spoken answer the
-mouth moves and arcs travel from blue to grey, both on a fixed rhythm rather than the TTS level.
-Brightness follows the normal panel setting.
+`VoiceOverlay` draws the native 52 x 16 panel without I/O or allocations, in one of two looks. The
+`look` setting chooses it; `VoiceRuntime` hands it to the overlay when it loads the settings and
+whenever they change (`VoiceOverlay::setLook`), and it counts from the next frame.
+
+- `house` (the default): the house from the Home Assistant logo in columns 0 to 14, the phase in
+  columns 17 to 51. The listening bars follow the DC-rejected RMS envelope of validated microphone
+  blocks, with fast attack, gentle decay and slow motion during silence; loud input lifts the house
+  by one pixel. Processing shows a thought cloud with bouncing dots; during the spoken answer the
+  mouth moves and arcs travel from blue to grey, both on a fixed rhythm rather than the answer's
+  level. The house has no closing: it leaves the frame as the app drew it.
+- `eyes`: two rounded eyes at columns 17 and 35 in warm colours of their own (light `#ffe3b8` over
+  `#ff7a3d`, cheeks and errors `#ff2f6d`), anti-aliased in a float frame. Listening eyes grow with the
+  same envelope, and arcs come in from both sides. Processing turns the eyes into dim rings with a
+  light running round each. During the spoken answer the eyes smile, bob and send arcs out with the
+  loudness of the answer as it is heard (`VoiceSpeaker::level`, the speaker's analysis of what it
+  plays); a speaker that cannot tell gets a fixed rhythm. When the clock listens again after an
+  answer, the eyes open again for the next question.
+
+The overlay keeps scalar levels, eleven of them for the house's bars, not PCM. Brightness follows the
+normal panel setting.
 
 ## How it works
 
@@ -237,12 +255,12 @@ request keeps it. It goes with the next `begin`, after
 `AssistSession::kLastErrorMs` (five minutes) or with `cancel`. The web UI has a label and a fix for
 every code. `POST /api/v1/voice` saves the supplied
 fields (`assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`,
-`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `confirm`,
-`confirmAreas`) and reconnects, unless only `wakeWord`, `wakeSensitivity`, `wakeCutoff`,
-`wakeInterrupts`, `earlyAnswer`, `reportExchanges` or `listenAfterAgent` changed: that leaves the
-connection and a running request alone. The session keeps the settings it connected with, so
+`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `look`,
+`confirm`, `confirmAreas`) and reconnects, unless only `wakeWord`, `wakeSensitivity`, `wakeCutoff`,
+`wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `listenAfterAgent` or `look` changed: that leaves
+the connection and a running request alone. The session keeps the settings it connected with, so
 `VoiceRuntime::updateConfig` hands `listenAfterAgent` to it (`AssistSession::setListenAfterAgent`).
-It counts from the next answer.
+It counts from the next answer. The look goes to the overlay the same way and counts at once.
 
 `assistant` names who answers the knob, the wake word, MQTT and the API: `off` (the default), `ha` or
 `app:<name>`. It is the only stored state. `enabled` is not written to the file. Reading, it is true for
@@ -296,8 +314,11 @@ older file shape and which reason a failure leaves, for how long, and an answer 
 the wake word: the `unsubscribe_events`, the ignored rest of the run and the resumed conversation.
 It also checks the exchange each answer records and the `reportExchanges` setting, and the
 `listenAfterAgent` setting: which answers start a recording with it, the quiet end, the limit, the
-knob, and that the session follows a change without connecting again. `test_voice_runtime.cpp` checks
-that `POST /api/v1/voice` keeps the connection for it and hands it to the session.
+knob, and that the session follows a change without connecting again, and the `look` setting.
+`test_voice_runtime.cpp` checks that `POST /api/v1/voice` keeps the connection for both and hands them
+to the session and the overlay. `test_voice_overlay.cpp` draws both looks: every frame of a few
+conversations hashes as before the choice existed, the house as before there were eyes and the eyes as
+before the choice, and the house leaves the frame alone while the conversation closes.
 `test_voice_mqtt.cpp` checks the exchange's JSON and when `ExchangeReport` sends it.
 `test_assistant_router.cpp` checks when the wake word stays through a request and stops the answer. `webui/test/voice-card.test.js` checks the setup from scratch, every state, the assistant choice and that every error code the firmware reports has a label and a fix in the
 web UI.

@@ -1178,6 +1178,8 @@ const STR={
   vcEarly:'Play the answer while it loads',vcEarlyH:'Speaks as soon as the start of the answer is there. Switch it off if the answer stutters.',
   vcReport:'Report questions and answers over MQTT',vcReportH:'Sends each question and its answer to state/voice/exchange, for Home Assistant automations. Anyone who can read the broker sees them.',
   vcListen:'Keep listening after AI answers',vcListenH:'After an answer from an AI agent the clock listens 5 seconds for a reply, also when the answer asks nothing. Switch it off if talk in the room reaches the agent.',
+  vcLook:'Look',vcLookH:'What the clock shows while the voice assistant listens, thinks and answers.',
+  vcLookhouse:'Home Assistant house',vcLookeyes:'Eyes',
   vcConfirm:'Confirm commands',vcConfirmH:'What you hear when Home Assistant switches something itself. Questions, answers from an AI agent and errors are always spoken.',
   vcConfirmspeech:'Spoken answer',vcConfirmtone:'Tone',vcConfirmareas:'Tone in chosen areas',
   vcAreas:'Areas',vcAreasH:'A tone confirms what is switched in these areas. Anything else is spoken.',
@@ -1201,7 +1203,7 @@ const STR={
   vceappMissing:'App not available',vcxappMissing:'Install it or pick another assistant.',
   vceappOff:'App switched off',vcxappOff:'Switch it on in the Apps tab.',
   vceappBroken:'App has an error',vcxappBroken:'Open it in the Scripts tab.',
-  vcfurl:'Check the address',vcftoken:'Paste the token again',vcfpipeline:'Pick another one',vcfdevice:'Not a device link',vcfassistant:'Not a valid app name',vcfwakeCutoff:'Enter 0.30 to 0.99',vcfconfirm:'Pick another one',vcfconfirmAreas:'Choose fewer areas',
+  vcfurl:'Check the address',vcftoken:'Paste the token again',vcfpipeline:'Pick another one',vcfdevice:'Not a device link',vcfassistant:'Not a valid app name',vcfwakeCutoff:'Enter 0.30 to 0.99',vcflook:'Pick another one',vcfconfirm:'Pick another one',vcfconfirmAreas:'Choose fewer areas',
   ipOn:'iPhone link',ipOnH:'Then pair the clock on the iPhone under Settings › Bluetooth.',ipWait:'Waiting for iPhone',
   ipForget:'Forget iPhone',ipForgot:'Also forget the clock on the iPhone.',
   acTitle:'Help AWTRIX',
@@ -4544,6 +4546,10 @@ function voiceSection(page){
   const reportRow=actionRow(t('vcReport'),t('vcReportH'),[report.node]);
   const listen=mkSwitch(false,()=>store({listenAfterAgent:listen.input.checked}));
   const listenRow=actionRow(t('vcListen'),t('vcListenH'),[listen.node]);
+  const LOOK=['house','eyes'];
+  const look=el('select',{'aria-label':t('vcLook')},LOOK.map(v=>el('option',{value:v},t('vcLook'+v))));
+  look.addEventListener('change',()=>store({look:look.value}));
+  const lookRow=actionRow(t('vcLook'),t('vcLookH'),[look]);
   const CONFIRM=['speech','tone','areas'];
   const confirm=el('select',{'aria-label':t('vcConfirm')},CONFIRM.map(v=>el('option',{value:v},t('vcConfirm'+v))));
   confirm.addEventListener('change',()=>store({confirm:confirm.value}));
@@ -4659,6 +4665,8 @@ function voiceSection(page){
     show([reportRow],ha&&setUp);
     listen.input.checked=c.listenAfterAgent===true;
     show([listenRow],ha&&setUp);
+    look.value=LOOK.includes(c.look)?c.look:'house';
+    show([lookRow],ha&&setUp);
     confirm.value=CONFIRM.includes(c.confirm)?c.confirm:'speech';
     show([confirmRow],ha&&setUp);
     paintAreas(d);
@@ -4702,7 +4710,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,reportRow,listenRow,confirmRow,areasRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,reportRow,listenRow,lookRow,confirmRow,areasRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

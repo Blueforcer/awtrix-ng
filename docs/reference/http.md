@@ -3395,6 +3395,7 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 | `config.earlyAnswer` | boolean | the clock plays an MP3 answer while it still loads it. `true` by default |
 | `config.reportExchanges` | boolean | each question and Home Assistant's answer also go out over [MQTT](mqtt.md#state-topics) on `<P>/state/voice/exchange`. `false` by default |
 | `config.listenAfterAgent` | boolean | after every answer of a conversation agent, such as an AI, the clock listens again in the same conversation, also when the answer asks nothing. `false` by default |
+| `config.look` | string | what the display shows while Home Assistant listens, thinks and answers: `house` (the house of the Home Assistant logo, the default) or `eyes` |
 | `config.confirm` | string | how the clock confirms a command Home Assistant carried out itself: `speech` (its spoken answer, the default), `tone` (a short tone instead) or `areas` (the tone only when everything the command switched lies in `config.confirmAreas`) |
 | `config.confirmAreas` | array | the Home Assistant area IDs for `areas`, each once. `[]` by default |
 | `config.url` | string | the Home Assistant address, `""` when none is set |
@@ -3422,8 +3423,9 @@ curl http://<awtrix-ip>/api/v1/voice
 Changes the voice assistant settings.
 
 **Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`,
-`earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `confirm`, `confirmAreas`, `url`, `pipeline`,
-`device`, `token`, or `"clearToken": true` to delete the token. Fields you leave out keep their value.
+`earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `look`, `confirm`, `confirmAreas`, `url`,
+`pipeline`, `device`, `token`, or `"clearToken": true` to delete the token. Fields you leave out keep
+their value.
 
 * `assistant` is `off` (the default), `ha` or `app:<name>`. The name follows the rules for app names:
   1 to 32 letters, digits, `_` or `-`, and not `active`, `next`, `previous` or `order`. With an app, the
@@ -3459,6 +3461,9 @@ Changes the voice assistant settings.
   answers in a row it waits for the wake word again. Answers Home Assistant gives itself still need a
   question for that. Switch it off if talk in the room or a television reaches the agent. A change
   counts from the next answer.
+* `look` is `house` (the default) or `eyes`. It decides what the display shows while Home Assistant
+  listens, thinks and answers: with `house` the house of the Home Assistant logo, which wakes up into
+  a face, with `eyes` two warm eyes. An app that answers draws its own. A change counts at once.
 * `confirm` is `speech` (the default), `tone` or `areas`. It decides what you hear when Home Assistant
   carries out a command itself and does not ask anything back: with `speech` its spoken answer, with
   `tone` a short tone instead, with `areas` the tone only when everything the command switched lies in
@@ -3482,7 +3487,7 @@ other web pages and scripts from changing these settings. The scripts on the clo
 | Status | Condition |
 |---|---|
 | 403 | `forbiddenOrigin`: not sent from the device's own web UI |
-| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `confirm` or `confirmAreas` |
+| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `look`, `confirm` or `confirmAreas` |
 | 500 | `internalError`: the settings could not be saved |
 
 ```bash
