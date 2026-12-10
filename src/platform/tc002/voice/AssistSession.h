@@ -56,7 +56,13 @@ class AssistSession {
   static constexpr int64_t kLastErrorMs = 300000;
   static constexpr int64_t kConnectMs = 10000, kStartMs = 5000, kRetryMs = 5000, kCaptureStartMs = 1500,
                            kCaptureEndMs = 1500, kListenMs = 60000, kAnswerMs = 30000, kSpeakMs = 60000;
+  // A question in the answer brings a new recording in the same conversation, at most
+  // kMaxFollowUps in a row; it ends after kFollowUpQuietMs of silence.
+  static constexpr int64_t kFollowUpQuietMs = 5000;
+  static constexpr int kMaxFollowUps = 10;
   bool send(std::string json);
+  bool startRun(int64_t now);
+  void finish(int64_t now);
   bool authenticate(const std::string& type, int64_t now);
   void pipelinesListed(const api::JsonReader& reader, int64_t now);
   void runEvent(const api::JsonReader& reader, int64_t now);
@@ -75,6 +81,9 @@ class AssistSession {
   int request_ = 0, run_ = 0, list_ = 0, handler_ = -1;
   bool supported_ = false;
   bool stt_ = false, recognitionEnded_ = false, runEnded_ = false, playbackEnded_ = false;
-  int64_t deadline_ = 0, began_ = 0, probeAt_ = 0, lastErrorUntil_ = 0;
+  std::string conversation_;
+  bool continues_ = false, followUp_ = false, spoke_ = false;
+  int followUps_ = 0;
+  int64_t deadline_ = 0, began_ = 0, probeAt_ = 0, lastErrorUntil_ = 0, quietUntil_ = 0;
 };
 }  // namespace awtrix::tc002::voice

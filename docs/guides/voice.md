@@ -14,6 +14,11 @@ With Home Assistant as the assistant, the clock keeps a connection to it. Holdin
 request, and so does the wake word "Hey AWTRIX" once you switch it on: the clock records what you
 say and sends it to your voice assistant in Home Assistant. Home Assistant
 carries out the request and sends back a spoken answer, which the clock plays through its speaker.
+When the answer asks you something, the clock listens again without the wake word, so you can simply
+reply. A question in the middle of the answer counts too, whether a conversation agent such as an AI
+model in Home Assistant asks it or Home Assistant itself. Other answers end the conversation, so a
+television in the room is not sent along. If you say nothing for five seconds, it stops. After ten
+replies in a row, it waits for the knob or the wake word again.
 After a failure, the clock connects again by itself, at most every ten seconds. An app on the clock
 can answer instead of Home Assistant.
 
@@ -219,6 +224,8 @@ actions:
       entity_id: media_player.living_room
 ```
 
+The two seconds keep the TV paused between a question back and your answer.
+
 ## Ask an AI with Lumen Assistant {#lumen-assistant}
 
 Lumen Assistant answers your question with an AI service and needs no Home Assistant. It sends what
@@ -366,7 +373,8 @@ shows the reason behind *Last try*:
 
 The clock records only from the start of a request until Home Assistant hears you finish, you press
 the knob, or a minute has passed. After the wake word, the request starts where the clock heard the
-word. The recording goes straight to your Home Assistant, and is not
+word. After an answer with a question in it, the clock
+records again until you finish, or for five seconds if you say nothing. The recording goes straight to your Home Assistant, and is not
 stored on the clock. With **Assistant** on **Off**, the microphone is not used for the assistant at
 all.
 

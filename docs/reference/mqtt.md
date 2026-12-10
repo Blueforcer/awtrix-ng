@@ -526,10 +526,13 @@ back afterwards.
 | Value | Meaning |
 |---|---|
 | `idle` | Nothing to do: waiting for the wake word or the knob, not connected, or a request failed earlier |
-| `listening` | From the wake word, the knob or `cmd/voice/start` until the recording ends |
+| `listening` | From the wake word, the knob or `cmd/voice/start` until the recording ends; again while it listens for an answer to a question back |
 | `processing` | The recording is done and the assistant works on the answer |
 | `responding` | The clock plays the answer |
 | `error` | The request failed and the clock shows it |
+
+A conversation with questions back goes from `responding` straight to `listening` again, without
+`idle` in between.
 
 ```bash
 mosquitto_sub -h broker.local -t 'awtrixNG/state/voice' -v

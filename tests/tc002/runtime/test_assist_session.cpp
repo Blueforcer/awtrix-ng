@@ -278,6 +278,135 @@ void aFailedRequestLeavesTheClockReady() {
     check(r.session.lastError().empty(), "a new setting forgets it");
   }
 }
+std::string runEvent(int id, const std::string& type, const std::string& data = "{}") {
+  return "{\"id\":" + std::to_string(id) + R"(,"type":"event","event":{"type":")" + type + R"(","data":)" + data +
+         "}}";
+}
+// Plays run id up to the end of the spoken answer said (left out when empty), which asks back when
+// asks is set. locally is processed_locally: 1 Home Assistant, 0 the agent, -1 left out.
+void answer(Rig& r, int id, int64_t at, bool asks, int locally = -1, const std::string& said = "") {
+  r.session.text(runEvent(id, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), at);
+  r.session.text(runEvent(id, "stt-start"), at + 1);
+  r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Started, 0, 0, at + 2, false, {}, {}}, at + 2);
+  r.session.text(runEvent(id, "stt-vad-start"), at + 3);
+  r.session.endInput(at + 4);
+  r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Ended, 0, 0, at + 5, false, {}, {}}, at + 5);
+  r.session.text(runEvent(id, "stt-end", R"({"stt_output":{"text":"What time is it?"}})"), at + 6);
+  std::string intent = R"({"intent_output":{"conversation_id":"c1",)";
+  if (!said.empty()) intent += R"("response":{"speech":{"plain":{"speech":")" + said + R"("}}},)";
+  intent += std::string(R"("continue_conversation":)") + (asks ? "true" : "false") + "}";
+  if (locally >= 0) intent += std::string(R"(,"processed_locally":)") + (locally ? "true" : "false");
+  r.session.text(runEvent(id, "intent-end", intent + "}"), at + 7);
+  r.session.text(runEvent(id, "tts-end", R"({"tts_output":{"url":"/api/tts_proxy/answer.wav"}})"), at + 8);
+  r.session.text(runEvent(id, "run-end"), at + 9);
+  r.session.playbackDone(true, at + 10);
+}
+
+void asksBackAndListensAgain() {
+  Rig r;
+  r.begin();
+  answer(r, 2, 110, false);
+  check(r.session.ready(), "an answer without a question ends the request");
+  check(r.session.begin(200), "the next request");
+  check(r.sent.back().first.find("conversation_id") == std::string::npos, "starts a new conversation");
+  answer(r, 3, 210, true);
+  const std::string next = r.sent.back().first;
+  check(r.session.state() == AssistSession::State::Starting && !r.disconnected && !r.sent.back().second,
+        "an answer that asks back starts the next recording at once");
+  check(next.find(R"("id":4)") != std::string::npos && next.find(R"("start_stage":"stt")") != std::string::npos &&
+            next.find(R"("conversation_id":"c1")") != std::string::npos,
+        "in the same conversation, without the wake word: " + next);
+  r.session.text(runEvent(4, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), 300);
+  r.session.text(runEvent(4, "stt-start"), 301);
+  const int epoch = r.session.captureEpoch();
+  r.session.receive({epoch, StreamEvent::Kind::Started, 0, 0, 302, false, {}, {}}, 302);
+  check(r.session.state() == AssistSession::State::Listening, "the clock listens for the reply");
+  r.session.tick(302 + 4999);
+  check(r.session.state() == AssistSession::State::Listening &&
+            r.controls.back().operation != StreamControl::Stop,
+        "for five seconds of silence");
+  r.session.tick(302 + 5000);
+  check(r.controls.back().operation == StreamControl::Stop, "then it stops recording");
+  r.session.receive({epoch, StreamEvent::Kind::Ended, 0, 0, 5310, false, {}, {}}, 5310);
+  check(r.sent.back().second && r.sent.back().first == std::string(1, 7), "Home Assistant gets the end of the audio");
+  r.session.text(runEvent(4, "error", R"({"code":"stt-no-text-recognized"})"), 5320);
+  check(r.session.ready() && r.session.error().empty() && r.session.lastError().empty() && !r.disconnected,
+        "no reply ends the conversation without a complaint, and the connection stays");
+  r.session.text(runEvent(4, "run-end"), 5321);
+  check(r.session.ready(), "the end of that run changes nothing");
+}
+
+void aReplyIsARequest() {
+  Rig r;
+  r.begin();
+  answer(r, 2, 110, true);
+  r.session.text(runEvent(3, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), 200);
+  r.session.text(runEvent(3, "stt-start"), 201);
+  r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Started, 0, 0, 202, false, {}, {}}, 202);
+  r.session.text(runEvent(3, "stt-vad-start"), 3000);
+  r.session.tick(202 + 5000);
+  check(r.session.state() == AssistSession::State::Listening, "who started to speak is not cut off");
+  r.session.text(runEvent(3, "error", R"({"code":"stt-no-text-recognized"})"), 5300);
+  check(r.session.lastError() == "nothingUnderstood", "words Home Assistant could not read are reported as before");
+  r.connect(5400);
+  check(r.session.begin(5500), "a new request");
+  r.session.text(runEvent(2, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), 5510);
+  r.session.text(runEvent(2, "stt-start"), 5511);
+  r.session.text(runEvent(2, "error", R"({"code":"stt-no-text-recognized"})"), 5520);
+  check(r.session.lastError() == "nothingUnderstood", "and after the wake word, silence is still worth a word");
+}
+
+void asksBackAtMostTenTimes() {
+  Rig r;
+  r.begin();
+  int64_t at = 110;
+  answer(r, 2, at, true);
+  for (int id = 3; id <= 12; ++id) {
+    check(r.session.state() == AssistSession::State::Starting, "follow-up " + std::to_string(id - 2));
+    at += 100;
+    answer(r, id, at, true);
+  }
+  check(r.session.ready() && r.sent.back().first.find(R"("id":13)") == std::string::npos,
+        "after ten in a row the clock waits for the wake word again");
+}
+
+void anAgentQuestionKeepsTheConversation() {
+  Rig r;
+  r.begin();
+  answer(r, 2, 110, false, 0, "Which light? Two are on.");
+  const std::string next = r.sent.back().first;
+  check(r.session.state() == AssistSession::State::Starting &&
+            next.find(R"("conversation_id":"c1")") != std::string::npos,
+        "an answer of the conversation agent that asks in the middle listens again in the same conversation");
+  answer(r, 3, 210, false, 0, "It is ten o'clock.");
+  check(r.session.ready(), "an answer of the agent that asks nothing ends the conversation");
+  check(r.session.begin(300), "the next request");
+  answer(r, 4, 310, false, 0);
+  check(r.session.ready(), "and so does an answer of the agent without words");
+  check(r.session.begin(400), "another request");
+  answer(r, 5, 410, false, 1, "The light is off.");
+  check(r.session.ready(), "a command Home Assistant handled itself ends the conversation");
+  check(r.session.begin(500), "one more request");
+  answer(r, 6, 510, true, 1);
+  check(r.session.state() == AssistSession::State::Starting, "a question back is answered whoever asks it");
+}
+
+// A sentence trigger of Home Assistant answers by itself: it may ask back in the middle, or pass on
+// what the agent asks. A question mark is enough to listen again, as for the agent.
+void aLocalAnswerWithAQuestionListensAgain() {
+  Rig r;
+  r.begin();
+  answer(r, 2, 110, false, 1, "How long should it run? Say ten minutes, for example.");
+  const std::string next = r.sent.back().first;
+  check(r.session.state() == AssistSession::State::Starting &&
+            next.find(R"("conversation_id":"c1")") != std::string::npos,
+        "an answer Home Assistant handled itself listens again when it asks something: " + next);
+  answer(r, 3, 210, false, 1, "Shall I set a timer for you?");
+  check(r.session.state() == AssistSession::State::Starting, "also when it passes on the agent's question");
+  answer(r, 4, 310, false, 1, "The timer is running.");
+  check(r.session.ready(), "an answer Home Assistant handled itself without a question ends the conversation");
+}
+
 void sendsWhatTheHubHeldBack() {
   Rig r;
   r.begin();
@@ -402,6 +531,11 @@ int main() {
   enabledFollowsTheAssistant();
   aBlockingReasonOutlivesTheRetry();
   aFailedRequestLeavesTheClockReady();
+  asksBackAndListensAgain();
+  aReplyIsARequest();
+  asksBackAtMostTenTimes();
+  anAgentQuestionKeepsTheConversation();
+  aLocalAnswerWithAQuestionListensAgain();
   sendsWhatTheHubHeldBack();
   {
     Rig r;
