@@ -134,9 +134,8 @@ class HttpApiServer {
   api::asset::UploadSession fileUpload_;
   bool multipartRequestActive_ = false;
   BodyArena bodyArena_;
-  BodyArena sourceArena_;
-  // Growth ceiling for sourceArena_, measured once at RAW_START; takeBody() reports this rather
-  // than re-measuring a heap the upload has already spent.
+  // Growth ceiling for a script source in bodyArena_, measured once at RAW_START; takeBody()
+  // reports this rather than re-measuring a heap the upload has already spent.
   std::size_t sourceCeiling_ = 0;
   bool restoreAssetsNotified_ = false;
   api::SingleUploadRequest restoreRequest_;
