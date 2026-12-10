@@ -39,7 +39,7 @@ function voiceMock(window, vc) {
     if (body.clearToken) next.tokenSet = false;
     if (body.token) next.tokenSet = true;
     if (vc.reject) return new Response(JSON.stringify({ error: { code: 'validationFailed', field: vc.reject, message: 'invalid value' } }), { status: 422 });
-    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'wakeInterrupts', 'earlyAnswer', 'reportExchanges', 'confirm', 'confirmAreas', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
+    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'wakeInterrupts', 'earlyAnswer', 'reportExchanges', 'listenAfterAgent', 'confirm', 'confirmAreas', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
     return new Response('{"ok":true}');
   };
   return log;
@@ -47,7 +47,7 @@ function voiceMock(window, vc) {
 
 function state(overrides = {}) {
   return { state: 'offline', error: '', lastError: '', pipelines: [], areas: [], areasError: '', wakeWordAvailable: true, wakeListening: false, assistantApps: [], ...overrides,
-    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, wakeInterrupts: true, earlyAnswer: true, reportExchanges: false, confirm: 'speech', confirmAreas: [], url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
+    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, wakeInterrupts: true, earlyAnswer: true, reportExchanges: false, listenAfterAgent: false, confirm: 'speech', confirmAreas: [], url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
 }
 
 const ready = (overrides = {}) => state({ state: 'ready', pipelines: PIPES, ...overrides, config: { ...HA, ...overrides.config } });
@@ -70,6 +70,7 @@ async function open(voice, vc) {
   const early = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcEarly')))?.querySelector('input[type=checkbox]');
   const stop = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcStop')))?.querySelector('input[type=checkbox]');
   const report = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcReport')))?.querySelector('input[type=checkbox]');
+  const listen = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcListen')))?.querySelector('input[type=checkbox]');
   const confirmSel = sec && sec.querySelector('select[aria-label="' + tr('vcConfirm') + '"]');
   const areasRow = sec && [...sec.querySelectorAll('.frow')].find(r => r.querySelector('.days'));
   const wordIn = sec && sec.querySelector('input[type=file]'), wordRow = wordIn && wordIn.closest('.frow');
@@ -83,6 +84,7 @@ async function open(voice, vc) {
     early, earlyHint: early && early.closest('.frow').querySelector('.help'),
     stop, stopHint: stop && stop.closest('.frow').querySelector('.help'),
     report, reportHint: report && report.closest('.frow').querySelector('.help'),
+    listen, listenHint: listen && listen.closest('.frow').querySelector('.help'),
     confirm: confirmSel, areasRow, areasHint: areasRow && areasRow.querySelector('.help'),
     areaBoxes: () => [...(areasRow ? areasRow.querySelectorAll('label.daybox') : [])].map(l => ({ name: l.textContent, box: l.querySelector('input') })),
     wordIn, word: wordRow && wordRow.querySelector('.badge'), wordHint: wordRow && wordRow.querySelector('.help'),
@@ -388,6 +390,38 @@ async function reportExchanges() {
 
   await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
     assert.equal(c.shown(c.report), false, 'nor when an app answers');
+  });
+}
+
+// Whether the clock listens again after every answer of an AI agent: off by default, one switch that
+// saves at once, only where Home Assistant answers.
+async function listenAfterAgent() {
+  await card(ready(), async c => {
+    assert.ok(c.listen, 'the switch is there');
+    assert.notEqual(c.tr('vcListen'), 'vcListen', 'it has a name');
+    assert.equal(c.listenHint.textContent, c.tr('vcListenH'), 'and a hint');
+    assert.ok(c.tr('vcListenH').includes('5 seconds'), 'which says how long the clock listens');
+    assert.equal(c.shown(c.listen), true, 'with Home Assistant set up');
+    assert.equal(c.listen.checked, false, 'off by default');
+    c.listen.checked = true;
+    c.listen.dispatchEvent(new c.window.Event('change'));
+    await flush(80);
+    assert.deepEqual(c.posts().map(p => p.body), [{ listenAfterAgent: true }], 'the switch saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.listen.checked, true, 'and shows what the device has');
+    assert.equal(c.report.checked, false, 'the report is another switch');
+  });
+
+  await card(ready({ config: { listenAfterAgent: true } }), async c => {
+    assert.equal(c.listen.checked, true, 'on as the device has it');
+  });
+
+  await card(state(), async c => {
+    assert.equal(c.shown(c.listen), false, 'not before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
+    assert.equal(c.shown(c.listen), false, 'nor when an app answers');
   });
 }
 
@@ -828,6 +862,7 @@ async function reasons() {
   await wakeWord();
   await earlyAnswer();
   await reportExchanges();
+  await listenAfterAgent();
   await wakeInterrupts();
   await confirmCommands();
   await ownWord();

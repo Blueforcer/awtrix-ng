@@ -20,7 +20,9 @@ When the answer asks you something, the clock listens again without the wake wor
 reply. A question in the middle of the answer counts too, whether a conversation agent such as an AI
 model in Home Assistant asks it or Home Assistant itself. Other answers end the conversation, so a
 television in the room is not sent along. If you say nothing for five seconds, it stops. After ten
-replies in a row, it waits for the knob or the wake word again.
+replies in a row, it waits for the knob or the wake word again. With
+[Keep listening after AI answers](#keep-listening-after-ai-answers) on, the clock also listens after
+every answer of an AI.
 After a failure, the clock connects again by itself, at most every ten seconds. An app on the clock
 can answer instead of Home Assistant.
 
@@ -255,6 +257,24 @@ actions:
 
 The two seconds keep the TV paused between a question back and your answer.
 
+### Keep listening after AI answers
+
+After an answer that asks nothing, the clock waits for the knob or the wake word. If you ask an AI
+agent in Home Assistant one thing after another, for example for one joke after the next, the clock
+can listen after each of its answers as well:
+
+1. Open **System → Voice assistant** in the web UI.
+2. Switch on **Keep listening after AI answers**.
+
+After every answer of the AI agent, the clock then listens for five seconds, also when the answer
+asks nothing. You simply reply in the same conversation, as after a question. After ten replies in a
+row, the clock waits for the knob or the wake word again. Commands Home Assistant carries out itself,
+such as "turn off the light", still end the conversation unless the answer asks something.
+
+This is off by default, because talk in the room or a television then reaches the AI agent. It works
+best with the automation above, which pauses the room's media while the clock listens. Switch it off
+if the agent answers things nobody asked it.
+
 ### Keep a log of questions and answers
 
 The clock can send each question and Home Assistant's answer to your MQTT broker, for example for a
@@ -440,8 +460,9 @@ shows the reason behind *Last try*:
 
 The clock records only from the start of a request until Home Assistant hears you finish, you press
 the knob, or a minute has passed. After the wake word, the request starts where the clock heard the
-word. After an answer with a question in it, or when the wake word stopped an answer, the clock
-records again until you finish, or for five seconds if you say nothing. The recording goes straight to your Home Assistant, and is not
+word. After an answer with a question in it, after every answer of an AI agent with **Keep listening
+after AI answers** on, or when the wake word stopped an answer, the clock records again until you
+finish, or for five seconds if you say nothing. The recording goes straight to your Home Assistant, and is not
 stored on the clock. With **Assistant** on **Off**, the microphone is not used for the assistant at
 all.
 

@@ -126,6 +126,8 @@ function voiceSection(page){
   const earlyRow=actionRow(t('vcEarly'),t('vcEarlyH'),[early.node]);
   const report=mkSwitch(false,()=>store({reportExchanges:report.input.checked}));
   const reportRow=actionRow(t('vcReport'),t('vcReportH'),[report.node]);
+  const listen=mkSwitch(false,()=>store({listenAfterAgent:listen.input.checked}));
+  const listenRow=actionRow(t('vcListen'),t('vcListenH'),[listen.node]);
   const CONFIRM=['speech','tone','areas'];
   const confirm=el('select',{'aria-label':t('vcConfirm')},CONFIRM.map(v=>el('option',{value:v},t('vcConfirm'+v))));
   confirm.addEventListener('change',()=>store({confirm:confirm.value}));
@@ -239,6 +241,8 @@ function voiceSection(page){
     show([earlyRow],ha&&setUp);
     report.input.checked=c.reportExchanges===true;
     show([reportRow],ha&&setUp);
+    listen.input.checked=c.listenAfterAgent===true;
+    show([listenRow],ha&&setUp);
     confirm.value=CONFIRM.includes(c.confirm)?c.confirm:'speech';
     show([confirmRow],ha&&setUp);
     paintAreas(d);
@@ -282,7 +286,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,reportRow,confirmRow,areasRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,reportRow,listenRow,confirmRow,areasRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

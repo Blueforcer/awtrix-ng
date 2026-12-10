@@ -69,12 +69,19 @@ MQTT and the API open the app instead ([A trigger](voice-module.md#a-trigger)).
 - After the answer the clock records again in the same conversation (`conversation_id`), without the
   wake word, when `intent-end` reports `continue_conversation`, or when the spoken answer has a
   question mark anywhere. Home Assistant sets `continue_conversation` only for an answer that ends
-  with a question mark, and an agent often asks in the middle. `processed_locally` does not count: a
-  sentence trigger that Home Assistant handles itself may ask back, or pass on what the agent asks.
+  with a question mark, and an agent often asks in the middle. `processed_locally` does not count for
+  that: a sentence trigger that Home Assistant handles itself may ask back, or pass on what the agent
+  asks. With `listenAfterAgent` on (off by default), every answer of the conversation agent is followed
+  by a recording as well, also one that asks nothing: `processed_locally` is present and `false`, and
+  the plain speech is not empty. It is for someone who asks the agent one thing after another, where
+  Home Assistant pauses the room's media while the clock listens (the `state/voice` automation in the
+  [guide](../../guides/voice.md#quiet-the-room-while-the-clock-listens)).
   Any other answer ends the conversation, so a television in the room does not reach the agent, and so
-  does a command Home Assistant handled itself ("light off").
+  does a command Home Assistant handled itself ("light off"), an answer without words and one without
+  `processed_locally`.
   The new recording stops after 5 s if nobody speaks (`kFollowUpQuietMs`); after 10 replies in a row
-  (`kMaxFollowUps`) the clock waits for the knob or the wake word again.
+  (`kMaxFollowUps`) the clock waits for the knob or the wake word again. A press ends it like any
+  recording, and an answer the knob stopped is followed by none.
 - With `wakeWord` and `wakeInterrupts` on, the wake word heard while Home Assistant thinks or speaks
   stops the answer as the knob does (`VoiceRuntime::interrupt`) and starts a new request from the
   word's mark, as any wake word start, once the speaker is quiet. The voice channel stays claimed
@@ -230,9 +237,12 @@ request keeps it. It goes with the next `begin`, after
 `AssistSession::kLastErrorMs` (five minutes) or with `cancel`. The web UI has a label and a fix for
 every code. `POST /api/v1/voice` saves the supplied
 fields (`assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`,
-`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `confirm`, `confirmAreas`) and reconnects,
-unless only `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`, `earlyAnswer` or
-`reportExchanges` changed: that leaves the connection and a running request alone.
+`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `confirm`,
+`confirmAreas`) and reconnects, unless only `wakeWord`, `wakeSensitivity`, `wakeCutoff`,
+`wakeInterrupts`, `earlyAnswer`, `reportExchanges` or `listenAfterAgent` changed: that leaves the
+connection and a running request alone. The session keeps the settings it connected with, so
+`VoiceRuntime::updateConfig` hands `listenAfterAgent` to it (`AssistSession::setListenAfterAgent`).
+It counts from the next answer.
 
 `assistant` names who answers the knob, the wake word, MQTT and the API: `off` (the default), `ha` or
 `app:<name>`. It is the only stored state. `enabled` is not written to the file. Reading, it is true for
@@ -284,7 +294,10 @@ starting while the hub stops its stream, and an upstream failure that ends both 
 `test_assist_session.cpp` also covers the `assistant` setting, `enabled` in both directions, every
 older file shape and which reason a failure leaves, for how long, and an answer stopped by the knob or
 the wake word: the `unsubscribe_events`, the ignored rest of the run and the resumed conversation.
-It also checks the exchange each answer records and the `reportExchanges` setting.
+It also checks the exchange each answer records and the `reportExchanges` setting, and the
+`listenAfterAgent` setting: which answers start a recording with it, the quiet end, the limit, the
+knob, and that the session follows a change without connecting again. `test_voice_runtime.cpp` checks
+that `POST /api/v1/voice` keeps the connection for it and hands it to the session.
 `test_voice_mqtt.cpp` checks the exchange's JSON and when `ExchangeReport` sends it.
 `test_assistant_router.cpp` checks when the wake word stays through a request and stops the answer. `webui/test/voice-card.test.js` checks the setup from scratch, every state, the assistant choice and that every error code the firmware reports has a label and a fix in the
 web UI.

@@ -91,7 +91,7 @@ std::string serialize(const Config& c, bool secret) {
   if (c.wakeCutoff) w.member("wakeCutoff", *c.wakeCutoff);
   else w.memberNull("wakeCutoff");
   w.member("wakeInterrupts", c.wakeInterrupts).member("earlyAnswer", c.earlyAnswer);
-  w.member("reportExchanges", c.reportExchanges);
+  w.member("reportExchanges", c.reportExchanges).member("listenAfterAgent", c.listenAfterAgent);
   w.member("confirm", confirmName(c.confirm)).key("confirmAreas").beginArray();
   for (const std::string& area : c.confirmAreas) w.value(area);
   w.endArray();
@@ -118,6 +118,7 @@ const char* applyConfig(std::string_view json, Config& c) {
   if (!boolField(r, "wakeInterrupts", c.wakeInterrupts)) return "wakeInterrupts";
   if (!boolField(r, "earlyAnswer", c.earlyAnswer)) return "earlyAnswer";
   if (!boolField(r, "reportExchanges", c.reportExchanges)) return "reportExchanges";
+  if (!boolField(r, "listenAfterAgent", c.listenAfterAgent)) return "listenAfterAgent";
   std::string confirm{confirmName(c.confirm)};
   if (!stringField(r, "confirm", confirm, 8) || !parseConfirm(confirm, c.confirm)) return "confirm";
   if (!areasField(r, c.confirmAreas)) return "confirmAreas";
@@ -204,6 +205,7 @@ bool onlyWakeChanged(const Config& before, const Config& after) {
   others.wakeInterrupts = before.wakeInterrupts;
   others.earlyAnswer = before.earlyAnswer;
   others.reportExchanges = before.reportExchanges;
+  others.listenAfterAgent = before.listenAfterAgent;
   const std::string saved = serialize(before, true);
   return saved == serialize(others, true) && saved != serialize(after, true);
 }

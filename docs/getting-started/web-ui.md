@@ -668,7 +668,9 @@ the clock connected, you also find **HA assistant** and **Room device** there. W
 answer while it loads** starts the answer before all of it has arrived, and **Confirm commands**
 chooses between Home Assistant's spoken answer and a short tone, everywhere or only in the **Areas**
 you tick. **Report questions and answers over MQTT** sends each question and its answer to the
-broker, for [a log in Home Assistant](../guides/voice.md#keep-a-log-of-questions-and-answers). See
+broker, for [a log in Home Assistant](../guides/voice.md#keep-a-log-of-questions-and-answers).
+**Keep listening after AI answers** lets the clock listen for a reply after every answer of an AI
+agent, [also when it asks nothing](../guides/voice.md#keep-listening-after-ai-answers). See
 [Voice assistant](../guides/voice.md).
 
 ### iPhone

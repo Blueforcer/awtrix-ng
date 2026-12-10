@@ -336,6 +336,19 @@ void wakeWordKeepsTheConnection(const fs::path& root) {
   check(sent(response) == 422 && has(response, R"("field":"reportExchanges")") &&
             rig.runtime.config().get().reportExchanges,
         "the report takes only true or false: " + response.body);
+  check(has(rig.call("GET", "/api/v1/voice"), R"("listenAfterAgent":false)") &&
+            !rig.runtime.session().listenAfterAgent(),
+        "the clock listens again after the agent only when it asks, at first");
+  response = rig.call("POST", "/api/v1/voice", R"({"listenAfterAgent":true})");
+  rig.runtime.tick(1001, true);
+  check(sent(response) == 200 && rig.probes() == 1 && !has(rig.call("GET", "/api/v1/voice"), R"("state":"offline")") &&
+            has(rig.call("GET", "/api/v1/voice"), R"("listenAfterAgent":true)") &&
+            rig.runtime.session().listenAfterAgent(),
+        "switching that on keeps the connection, is shown and reaches the session");
+  response = rig.call("POST", "/api/v1/voice", R"({"listenAfterAgent":"off"})");
+  check(sent(response) == 422 && has(response, R"("field":"listenAfterAgent")") &&
+            rig.runtime.session().listenAfterAgent(),
+        "it takes only true or false as well: " + response.body);
   check(has(rig.call("GET", "/api/v1/voice"), R"("wakeInterrupts":true)") && rig.runtime.wakeInterrupts(),
         "the wake word stops the answer at first");
   response = rig.call("POST", "/api/v1/voice", R"({"wakeInterrupts":false})");

@@ -153,6 +153,9 @@ bool VoiceRuntime::updateConfig(std::string_view json, ConfigStore::Rejection& r
     cancel();
     reconnectAt_ = 0;
   }
+  // The session reads this setting itself, and a change of it keeps the connection: the session
+  // takes it here rather than when it connects.
+  session_.setListenAfterAgent(config_.get().listenAfterAgent);
   loaded_ = true;
   return true;
 }

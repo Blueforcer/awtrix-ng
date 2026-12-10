@@ -1177,6 +1177,7 @@ const STR={
   vcStop:'Stop the answer with the wake word',vcStopH:'Say the wake word while it thinks or speaks, then ask something new. Switch it off if answers break off by themselves.',
   vcEarly:'Play the answer while it loads',vcEarlyH:'Speaks as soon as the start of the answer is there. Switch it off if the answer stutters.',
   vcReport:'Report questions and answers over MQTT',vcReportH:'Sends each question and its answer to state/voice/exchange, for Home Assistant automations. Anyone who can read the broker sees them.',
+  vcListen:'Keep listening after AI answers',vcListenH:'After an answer from an AI agent the clock listens 5 seconds for a reply, also when the answer asks nothing. Switch it off if talk in the room reaches the agent.',
   vcConfirm:'Confirm commands',vcConfirmH:'What you hear when Home Assistant switches something itself. Questions, answers from an AI agent and errors are always spoken.',
   vcConfirmspeech:'Spoken answer',vcConfirmtone:'Tone',vcConfirmareas:'Tone in chosen areas',
   vcAreas:'Areas',vcAreasH:'A tone confirms what is switched in these areas. Anything else is spoken.',
@@ -4541,6 +4542,8 @@ function voiceSection(page){
   const earlyRow=actionRow(t('vcEarly'),t('vcEarlyH'),[early.node]);
   const report=mkSwitch(false,()=>store({reportExchanges:report.input.checked}));
   const reportRow=actionRow(t('vcReport'),t('vcReportH'),[report.node]);
+  const listen=mkSwitch(false,()=>store({listenAfterAgent:listen.input.checked}));
+  const listenRow=actionRow(t('vcListen'),t('vcListenH'),[listen.node]);
   const CONFIRM=['speech','tone','areas'];
   const confirm=el('select',{'aria-label':t('vcConfirm')},CONFIRM.map(v=>el('option',{value:v},t('vcConfirm'+v))));
   confirm.addEventListener('change',()=>store({confirm:confirm.value}));
@@ -4654,6 +4657,8 @@ function voiceSection(page){
     show([earlyRow],ha&&setUp);
     report.input.checked=c.reportExchanges===true;
     show([reportRow],ha&&setUp);
+    listen.input.checked=c.listenAfterAgent===true;
+    show([listenRow],ha&&setUp);
     confirm.value=CONFIRM.includes(c.confirm)?c.confirm:'speech';
     show([confirmRow],ha&&setUp);
     paintAreas(d);
@@ -4697,7 +4702,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,reportRow,confirmRow,areasRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,reportRow,listenRow,confirmRow,areasRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

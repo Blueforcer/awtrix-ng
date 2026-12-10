@@ -31,12 +31,15 @@ struct Config {
   // Each question and its answer also go out over MQTT, for a log in Home Assistant. Off by default:
   // anyone who reads the broker would see what someone asked.
   bool reportExchanges = false;
+  // Listen again after every answer of the conversation agent, also one that asks nothing. Off by
+  // default: talk in the room would reach the agent unless Home Assistant pauses the media.
+  bool listenAfterAgent = false;
   Confirm confirm = Confirm::Speech;
   // Home Assistant's area ids for Confirm::Areas, without repeats.
   std::vector<std::string> confirmAreas{};
 };
-// Whether only settings changed that keep the connection: the wake word's, earlyAnswer and
-// reportExchanges. Not the confirmation: its areas load on connecting.
+// Whether only settings changed that keep the connection: the wake word's, earlyAnswer,
+// reportExchanges and listenAfterAgent. Not the confirmation: its areas load on connecting.
 bool onlyWakeChanged(const Config& before, const Config& after);
 // An origin only: credentials, paths, queries and fragments are rejected.
 bool parseOrigin(std::string_view url, WebSocket::Endpoint& endpoint);

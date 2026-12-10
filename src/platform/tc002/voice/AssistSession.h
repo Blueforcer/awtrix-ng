@@ -52,6 +52,10 @@ class AssistSession {
   };
   explicit AssistSession(Ports ports) : ports_(std::move(ports)), microphone_(std::move(ports_.microphone)) {}
   void connecting(const Config& config, int64_t now);
+  // The session keeps the settings it connected with. listenAfterAgent keeps the connection, so the
+  // runtime hands a change of it over here; it counts from the next answer.
+  void setListenAfterAgent(bool on) { config_.listenAfterAgent = on; }
+  bool listenAfterAgent() const { return config_.listenAfterAgent; }
   void text(std::string_view json, int64_t now);
   void lost(int64_t now);
   // resume continues the conversation of the last request, as a question back does: after an answer
@@ -98,8 +102,8 @@ class AssistSession {
   static constexpr int64_t kLastErrorMs = 300000;
   static constexpr int64_t kConnectMs = 10000, kStartMs = 5000, kRetryMs = 5000, kCaptureStartMs = 1500,
                            kCaptureEndMs = 1500, kListenMs = 60000, kAnswerMs = 30000, kSpeakMs = 60000;
-  // A question in the answer brings a new recording in the same conversation, at most
-  // kMaxFollowUps in a row; it and a resumed request end after kFollowUpQuietMs of silence.
+  // A question in the answer, or listenAfterAgent, brings a new recording in the same conversation,
+  // at most kMaxFollowUps in a row; it and a resumed request end after kFollowUpQuietMs of silence.
   static constexpr int64_t kFollowUpQuietMs = 5000;
   static constexpr int kMaxFollowUps = 10;
   // Home Assistant's processing of the raw microphone: noise suppression 0 (off) to 4 and automatic

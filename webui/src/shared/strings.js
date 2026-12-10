@@ -221,6 +221,7 @@ const STR={
   vcStop:'Stop the answer with the wake word',vcStopH:'Say the wake word while it thinks or speaks, then ask something new. Switch it off if answers break off by themselves.',
   vcEarly:'Play the answer while it loads',vcEarlyH:'Speaks as soon as the start of the answer is there. Switch it off if the answer stutters.',
   vcReport:'Report questions and answers over MQTT',vcReportH:'Sends each question and its answer to state/voice/exchange, for Home Assistant automations. Anyone who can read the broker sees them.',
+  vcListen:'Keep listening after AI answers',vcListenH:'After an answer from an AI agent the clock listens 5 seconds for a reply, also when the answer asks nothing. Switch it off if talk in the room reaches the agent.',
   vcConfirm:'Confirm commands',vcConfirmH:'What you hear when Home Assistant switches something itself. Questions, answers from an AI agent and errors are always spoken.',
   vcConfirmspeech:'Spoken answer',vcConfirmtone:'Tone',vcConfirmareas:'Tone in chosen areas',
   vcAreas:'Areas',vcAreasH:'A tone confirms what is switched in these areas. Anything else is spoken.',

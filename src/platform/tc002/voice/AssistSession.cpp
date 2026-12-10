@@ -339,8 +339,8 @@ void AssistSession::becomeReady() {
 }
 void AssistSession::finish(int64_t now) {
   if (continues_ && !conversation_.empty() && followUps_ < kMaxFollowUps) {
-    // The answer asked something back: listen again in the same conversation, without the wake
-    // word, as Home Assistant's own voice satellites do.
+    // The answer asked something back, or came from the conversation agent with listenAfterAgent
+    // on: listen again in the same conversation, without the wake word.
     ++followUps_;
     followUp_ = true;
     startRun(now);
@@ -530,13 +530,15 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
     const auto output = api::memberValue(data, "intent_output");
     bool more = false;
     api::memberValue(output, "continue_conversation").asBool(more);
-    // Home Assistant flags a question back only at the end, so any '?' continues, also in a local
-    // answer. Others end the conversation, so a television in the room does not reach the agent.
     const auto speech = api::memberValue(api::memberValue(output, "response"), "speech");
     const std::string said = api::memberText(api::memberValue(speech, "plain"), "speech");
-    continues_ = more || said.find('?') != std::string::npos;
     bool local = false;
-    api::memberValue(data, "processed_locally").asBool(local);
+    // The conversation agent answered: processed_locally is there, and false.
+    const bool agent = api::memberValue(data, "processed_locally").asBool(local) && !local;
+    // Home Assistant flags a question back only at the end, so any '?' continues, also in a local
+    // answer, and with listenAfterAgent any agent answer with words. Others end the conversation.
+    continues_ = more || said.find('?') != std::string::npos ||
+                 (config_.listenAfterAgent && agent && !said.empty());
     confirmOnly_ = confirmsOnly(local, output);
     if (std::string id = api::memberText(output, "conversation_id"); !id.empty()) conversation_ = std::move(id);
     // Recorded here rather than when the answer plays: an answer stopped before it plays, or

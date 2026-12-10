@@ -284,6 +284,54 @@ void reportExchangesSetting() {
   ::rmdir(folder);
 }
 
+// listenAfterAgent is off unless switched on, as talk in the room would reach the agent; it is kept
+// across a restart and needs no new connection.
+void listenAfterAgentSetting() {
+  char folder[] = "/tmp/voice-listen-XXXXXX";
+  check(::mkdtemp(folder) != nullptr, "a private folder");
+  const std::string path = std::string(folder) + "/voice.json";
+  {
+    ConfigStore store(folder);
+    ConfigStore::Rejection rejection;
+    check(store.load() && !store.get().listenAfterAgent &&
+              store.publicJson().find(R"("listenAfterAgent":false)") != std::string::npos,
+          "a fresh clock listens again only when an answer asks, and says so");
+    check(store.update(R"({"listenAfterAgent":true})", rejection) && store.get().listenAfterAgent &&
+              store.publicJson().find(R"("listenAfterAgent":true)") != std::string::npos,
+          "switched on and shown");
+    for (const char* bad :
+         {R"({"listenAfterAgent":"yes"})", R"({"listenAfterAgent":1})", R"({"listenAfterAgent":null})"}) {
+      rejection = {};
+      check(!store.update(bad, rejection) && rejection.field == "listenAfterAgent" && store.get().listenAfterAgent,
+            std::string("refused: ") + bad);
+    }
+    check(store.update(R"({"wakeWord":true})", rejection) && store.get().listenAfterAgent,
+          "a request without it keeps it");
+    Config off = store.get();
+    off.listenAfterAgent = false;
+    check(onlyWakeChanged(store.get(), off), "it is no connection setting");
+  }
+  {
+    ConfigStore saved(folder);
+    ConfigStore::Rejection rejection;
+    check(saved.load() && saved.get().listenAfterAgent, "it stays on after a restart");
+    check(saved.update(R"({"listenAfterAgent":false})", rejection) && !saved.get().listenAfterAgent &&
+              saved.publicJson().find(R"("listenAfterAgent":false)") != std::string::npos,
+          "and switches off again");
+  }
+  {
+    ConfigStore saved(folder);
+    check(saved.load() && !saved.get().listenAfterAgent, "off stays off after a restart");
+  }
+  std::ofstream(path, std::ios::trunc) << R"({"enabled":true,"url":"http://ha:8123","token":"t"})";
+  ::chmod(path.c_str(), 0600);
+  ConfigStore older(folder);
+  check(older.load() && !older.get().listenAfterAgent,
+        "a file from before the setting listens again only when an answer asks");
+  check(older.erase(), "erase");
+  ::rmdir(folder);
+}
+
 void savedFilesKeepTheirMeaning() {
   struct Shape {
     const char* file;
@@ -904,6 +952,113 @@ void anAnswerCompletesTheExchange() {
         "an answer without what Home Assistant heard has no question, never the one of the run before");
 }
 
+// With listenAfterAgent every agent answer with words brings a follow-up within the limits of a
+// question back; local answers, empty ones and those that do not say who gave them still end it.
+void theAgentIsHeardAgainWhenChosen() {
+  const std::string joke = "Time flies like an arrow. Fruit flies like a banana.";
+  Config on;
+  on.listenAfterAgent = true;
+  {
+    Rig r;
+    r.begin();
+    answer(r, 2, 110, false, 0, joke);
+    check(r.session.ready(), "without the setting, an answer of the agent that asks nothing ends the conversation");
+  }
+  {
+    Rig r("", on);
+    r.begin();
+    answer(r, 2, 110, false, 0, joke);
+    const std::string next = r.sent.back().first;
+    check(r.session.state() == AssistSession::State::Starting && !r.disconnected && !r.sent.back().second,
+          "with it, the same answer starts the next recording at once");
+    check(next.find(R"("id":3)") != std::string::npos && next.find(R"("start_stage":"stt")") != std::string::npos &&
+              next.find(R"("conversation_id":"c1")") != std::string::npos,
+          "in the same conversation, without the wake word: " + next);
+    r.session.text(runEvent(3, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), 200);
+    r.session.text(runEvent(3, "stt-start"), 201);
+    const int epoch = r.session.captureEpoch();
+    r.session.receive({epoch, StreamEvent::Kind::Started, 0, 0, 202, false, {}, {}}, 202);
+    r.session.tick(202 + 4999);
+    check(r.session.state() == AssistSession::State::Listening &&
+              r.controls.back().operation != StreamControl::Stop,
+          "the clock listens for five seconds of silence");
+    r.session.tick(202 + 5000);
+    check(r.controls.back().operation == StreamControl::Stop, "then it stops recording");
+    r.session.receive({epoch, StreamEvent::Kind::Ended, 0, 0, 5210, false, {}, {}}, 5210);
+    r.session.text(runEvent(3, "error", R"({"code":"stt-no-text-recognized"})"), 5220);
+    check(r.session.ready() && r.session.error().empty() && r.session.lastError().empty() && !r.disconnected,
+          "nobody speaking ends the conversation without a complaint, and the connection stays");
+    check(r.session.begin(5300), "the next request");
+    answer(r, 4, 5310, false, 0);
+    check(r.session.ready(), "an answer of the agent without words ends the conversation");
+    check(r.session.begin(5400), "another request");
+    answer(r, 5, 5410, false, 1, "The light is off.");
+    check(r.session.ready(), "so does a command Home Assistant handled itself");
+    check(r.session.begin(5500), "one more request");
+    answer(r, 6, 5510, false, -1, joke);
+    check(r.session.ready(), "and an answer that does not say who gave it");
+  }
+  {
+    Rig r("", on);
+    r.begin();
+    int64_t at = 110;
+    answer(r, 2, at, false, 0, joke);
+    for (int id = 3; id <= 12; ++id) {
+      check(r.session.state() == AssistSession::State::Starting, "agent follow-up " + std::to_string(id - 2));
+      at += 100;
+      answer(r, id, at, false, 0, joke);
+    }
+    check(r.session.ready() && r.sent.back().first.find(R"("id":13)") == std::string::npos,
+          "after ten in a row the clock waits for the wake word again");
+  }
+  {
+    Rig r("", on);
+    r.begin();
+    answer(r, 2, 110, false, 0, joke);
+    r.session.text(runEvent(3, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), 200);
+    r.session.text(runEvent(3, "stt-start"), 201);
+    r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Started, 0, 0, 202, false, {}, {}}, 202);
+    r.session.press(1000);
+    check(r.session.state() == AssistSession::State::Processing &&
+              r.controls.back().operation == StreamControl::Stop,
+          "a press ends that recording, as after a question back");
+  }
+  {
+    Rig r("", on);
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-end",
+                            R"({"intent_output":{"conversation_id":"c1","response":{"speech":{"plain":{"speech":")" +
+                                joke + R"("}}},"continue_conversation":false},"processed_locally":false})"),
+                   200);
+    r.session.text(runEvent(2, "tts-end", kSameAnswer), 201);
+    r.session.text(runEvent(2, "run-end"), 202);
+    check(r.session.state() == AssistSession::State::Speaking, "the agent's answer plays");
+    r.session.press(300);
+    r.session.playbackDone(true, 301);
+    check(r.session.ready() && !r.disconnected &&
+              r.sent.back().first == R"({"id":3,"type":"unsubscribe_events","subscription":2})",
+          "a press stops it, and the clock does not listen again: " + r.sent.back().first);
+  }
+}
+
+// The setting keeps the connection: the session takes a change of it while connected, from the next
+// answer on.
+void theSessionFollowsListenAfterAgent() {
+  const std::string joke = "Time flies like an arrow. Fruit flies like a banana.";
+  Rig r;
+  check(!r.session.listenAfterAgent(), "off as connected");
+  r.session.setListenAfterAgent(true);
+  check(r.session.listenAfterAgent(), "switched on while connected");
+  check(r.session.ready() && !r.disconnected, "and the connection stays");
+  r.begin();
+  answer(r, 2, 110, false, 0, joke);
+  check(r.session.state() == AssistSession::State::Starting, "and the next answer of the agent listens again");
+  r.session.setListenAfterAgent(false);
+  answer(r, 3, 200, false, 0, joke);
+  check(r.session.ready() && !r.disconnected, "switched off during the conversation, the next answer ends it");
+}
+
 // How a command is confirmed: Home Assistant's spoken answer unless chosen otherwise, kept across a
 // restart, and a reason to connect again.
 void confirmSetting() {
@@ -1250,6 +1405,7 @@ int main() {
   earlyAnswerSetting();
   wakeInterruptsSetting();
   reportExchangesSetting();
+  listenAfterAgentSetting();
   confirmSetting();
   aToneConfirmsACommand();
   aToneInChosenAreas();
@@ -1265,6 +1421,8 @@ int main() {
   aPressStopsTheAnswer();
   aStoppedAnswerResumesTheConversation();
   anAnswerCompletesTheExchange();
+  theAgentIsHeardAgainWhenChosen();
+  theSessionFollowsListenAfterAgent();
   asksHomeAssistantToCleanTheAudio();
   sendsWhatTheHubHeldBack();
   anEarlyAnswerPlaysOnce();

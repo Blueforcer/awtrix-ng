@@ -3394,6 +3394,7 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 | `config.wakeInterrupts` | boolean | with the wake word on, saying it while Home Assistant thinks or speaks stops the answer and starts a new request. `true` by default |
 | `config.earlyAnswer` | boolean | the clock plays an MP3 answer while it still loads it. `true` by default |
 | `config.reportExchanges` | boolean | each question and Home Assistant's answer also go out over [MQTT](mqtt.md#state-topics) on `<P>/state/voice/exchange`. `false` by default |
+| `config.listenAfterAgent` | boolean | after every answer of a conversation agent, such as an AI, the clock listens again in the same conversation, also when the answer asks nothing. `false` by default |
 | `config.confirm` | string | how the clock confirms a command Home Assistant carried out itself: `speech` (its spoken answer, the default), `tone` (a short tone instead) or `areas` (the tone only when everything the command switched lies in `config.confirmAreas`) |
 | `config.confirmAreas` | array | the Home Assistant area IDs for `areas`, each once. `[]` by default |
 | `config.url` | string | the Home Assistant address, `""` when none is set |
@@ -3421,8 +3422,8 @@ curl http://<awtrix-ip>/api/v1/voice
 Changes the voice assistant settings.
 
 **Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`,
-`earlyAnswer`, `reportExchanges`, `confirm`, `confirmAreas`, `url`, `pipeline`, `device`, `token`, or
-`"clearToken": true` to delete the token. Fields you leave out keep their value.
+`earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `confirm`, `confirmAreas`, `url`, `pipeline`,
+`device`, `token`, or `"clearToken": true` to delete the token. Fields you leave out keep their value.
 
 * `assistant` is `off` (the default), `ha` or `app:<name>`. The name follows the rules for app names:
   1 to 32 letters, digits, `_` or `-`, and not `active`, `next`, `previous` or `order`. With an app, the
@@ -3452,6 +3453,12 @@ Changes the voice assistant settings.
   Home Assistant's answer as text to `<P>/state/voice/exchange` on your [MQTT](mqtt.md#state-topics)
   broker, for example for a log in Home Assistant. Anyone who can read the broker sees them. Switched
   on, it sends only exchanges that come after.
+* `listenAfterAgent` is `true` or `false` (the default). With `true`, the clock listens again in the
+  same conversation after every answer of a conversation agent, such as an AI, also when the answer
+  asks nothing. As after a question, it stops listening after five seconds of silence, and after ten
+  answers in a row it waits for the wake word again. Answers Home Assistant gives itself still need a
+  question for that. Switch it off if talk in the room or a television reaches the agent. A change
+  counts from the next answer.
 * `confirm` is `speech` (the default), `tone` or `areas`. It decides what you hear when Home Assistant
   carries out a command itself and does not ask anything back: with `speech` its spoken answer, with
   `tone` a short tone instead, with `areas` the tone only when everything the command switched lies in
@@ -3475,7 +3482,7 @@ other web pages and scripts from changing these settings. The scripts on the clo
 | Status | Condition |
 |---|---|
 | 403 | `forbiddenOrigin`: not sent from the device's own web UI |
-| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `confirm` or `confirmAreas` |
+| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `reportExchanges`, `listenAfterAgent`, `confirm` or `confirmAreas` |
 | 500 | `internalError`: the settings could not be saved |
 
 ```bash
