@@ -90,8 +90,13 @@ std::string buildDeviceJson(CoreEngine& engine, const std::string& uid, const De
     w.member("lowBattery", rt.lowBattery);
   }
   if (facts.hasTemperature) w.member("temperature", roundTo(rt.temperatureC, 1), 1);
+  if (facts.hasTemperature && rt.hasTemperatureRaw)
+    w.member("temperatureRaw", roundTo(rt.temperatureRawC, 1), 1);
   if (facts.hasHumidity) w.member("humidity", roundTo(rt.humidity, 1), 1);
+  if (facts.hasHumidity && rt.hasHumidityRaw)
+    w.member("humidityRaw", roundTo(rt.humidityRaw, 1), 1);
   if (facts.hasPressure) w.member("pressureHpa", roundTo(rt.pressureHpa, 1), 1);
+  if (!facts.sensorType.empty()) w.member("sensorType", facts.sensorType);
   w.member("matrixPower", !rt.matrixOff);
   w.member("currentApp", engine.currentAppId());
   w.key("indicators");

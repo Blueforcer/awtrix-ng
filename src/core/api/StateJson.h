@@ -64,6 +64,8 @@ struct DeviceFacts {
   bool hasTemperature = false;
   bool hasHumidity = false;
   bool hasPressure = false;
+  // The detected temperature/humidity chip (BME280, BMP280, …); empty when none was found.
+  std::string sensorType;
   bool scriptingRunning = false;
 };
 

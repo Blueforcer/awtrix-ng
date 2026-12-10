@@ -4795,13 +4795,34 @@ components:
             True while the clock is on USB power and charges its battery. Present once the clock has
             reported its power supply.
         temperature: {x-only: [esp32, esp32-s3], type: number, description: only with a sensor}
+        temperatureRaw:
+          x-only: [esp32, esp32-s3]
+          type: number
+          description: >
+            Temperature in degrees C as the sensor measured it, before tempOffset is added, rounded to
+            1 decimal. Same sensor as temperature. Absent when no sensor was found, or until the first
+            reading has arrived.
         humidity: {x-only: [esp32, esp32-s3], type: number, description: only with a sensor}
+        humidityRaw:
+          x-only: [esp32, esp32-s3]
+          type: number
+          description: >
+            Relative humidity in percent as the sensor measured it, before humOffset is added, rounded
+            to 1 decimal. Absent on temperature-only sensors, when no sensor was found, or until the
+            first reading has arrived.
         pressureHpa:
           x-only: [esp32, esp32-s3]
           type: number
           description: >
             Barometric pressure in hPa, rounded to 1 decimal. Present only with a pressure-capable sensor
             (BME280/BMP280).
+        sensorType:
+          x-only: [esp32, esp32-s3]
+          type: string
+          enum: [BME280, BMP280, HTU21DF, SHT31, AHT10]
+          description: >
+            The temperature/humidity sensor found at startup. An AHT20 reports as AHT10. Absent when no
+            sensor was found.
         matrixPower: {type: boolean}
         currentApp: {type: string}
         indicators:
