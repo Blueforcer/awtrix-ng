@@ -622,7 +622,10 @@ void LinuxRuntime::bindPlatformCommands() {
     });
   }
   if (o_.supervised) mqttEntities_.push_back(kChargingEntity);
-  if (voice_->available()) mqttEntities_.push_back(tc002::voice::kStartButton);
+  if (voice_->available()) {
+    mqttEntities_.push_back(tc002::voice::kStartButton);
+    mqttEntities_.push_back(tc002::voice::kStateSensor);
+  }
   mqtt_.setPlatformCommands([this](const std::string& topic, const std::string&, std::string& result) {
     return voice_->available() && tc002::voice::handleMqtt(topic, [this] {
       return voice_->start(tc002::voice::VoiceTrigger::Mqtt);

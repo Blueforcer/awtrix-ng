@@ -183,6 +183,41 @@ The button works only while **Status** shows *Ready*. With an app as the assista
 the app instead. Without discovery, publish an empty message to
 [`<prefix>/cmd/voice/start`](../reference/mqtt.md#voicestart).
 
+### Quiet the room while the clock listens
+
+A television in the room ends up in the recording: the speech recognition writes down its voices as
+well as yours, and the clock keeps listening while the TV talks. The device page has a sensor called
+**Assist state** for this. It reads `idle`, `listening`, `processing`, `responding` or `error`, from
+[`<prefix>/state/voice`](../reference/mqtt.md#statevoice). An automation can pause the TV when the
+state leaves `idle` and play it again once the clock has been idle for a moment. The entity IDs
+depend on the names in your Home Assistant:
+
+```yaml
+alias: Pause the TV while the clock listens
+mode: single
+triggers:
+  - trigger: state
+    entity_id: sensor.awtrix_assist_state
+    from: idle
+conditions:
+  - condition: state
+    entity_id: media_player.living_room
+    state: playing
+actions:
+  - action: media_player.media_pause
+    target:
+      entity_id: media_player.living_room
+  - wait_for_trigger:
+      - trigger: state
+        entity_id: sensor.awtrix_assist_state
+        to: idle
+        for: "00:00:02"
+    timeout: "00:05:00"
+  - action: media_player.media_play
+    target:
+      entity_id: media_player.living_room
+```
+
 ## Ask an AI with Lumen Assistant {#lumen-assistant}
 
 Lumen Assistant answers your question with an AI service and needs no Home Assistant. It sends what
