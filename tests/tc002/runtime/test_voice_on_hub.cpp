@@ -217,6 +217,23 @@ void startsWhileTheHubStops() {
   check(!r.heard().empty() && gapless(r.heard()), "and its audio reaches HA");
 }
 
+void startsWhereTheRequestBegan() {
+  Rig r;
+  r.keep();
+  r.connect();
+  r.frames(300);
+  const MicrophoneMark heard = r.hub.mark();
+  r.frames(300);
+  r.voice.startFrom(heard);
+  r.run();
+  r.frame();
+  const auto samples = r.heard();
+  check(r.listening() && r.session.error().empty(), "Voice listens: " + r.status());
+  check(!samples.empty() && samples.front() == static_cast<int16_t>(heard.sample % 32768) && gapless(samples),
+        "HA hears from the marked sample on, without a gap into the live stream");
+  check(samples.size() > 300 * 16, "so what was said while Home Assistant got ready goes along: " + r.status());
+}
+
 void upstreamFailureEndsBoth() {
   Rig r;
   r.keep();
@@ -240,5 +257,6 @@ int main() {
   cancelWhileCapturing();
   startsWhileTheHubStops();
   upstreamFailureEndsBoth();
+  startsWhereTheRequestBegan();
   return awtrix::test::finish("voice on hub");
 }

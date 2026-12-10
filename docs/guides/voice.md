@@ -108,7 +108,8 @@ every call, and it can start by mistake now and then.
 1. In the web UI, go to **System → Voice assistant** and switch on **Wake word**. It takes effect at
    once. The switch appears once an assistant is chosen and set up.
 2. Say "Hey AWTRIX". The Home Assistant house appears on the display.
-3. Speak once the house opens its mouth wide, as after holding the knob.
+3. Ask straight away. With Home Assistant, what you say right after the word goes along: the clock
+   sends it from the moment it heard the word.
 
 The wake word works while **Status** shows *Ready*. With an app as the assistant, it opens the
 app instead and works while the app is installed and switched on. The clock does not react to it
@@ -364,7 +365,8 @@ shows the reason behind *Last try*:
 ## Privacy
 
 The clock records only from the start of a request until Home Assistant hears you finish, you press
-the knob, or a minute has passed. The recording goes straight to your Home Assistant, and is not
+the knob, or a minute has passed. After the wake word, the request starts where the clock heard the
+word. The recording goes straight to your Home Assistant, and is not
 stored on the clock. With **Assistant** on **Off**, the microphone is not used for the assistant at
 all.
 

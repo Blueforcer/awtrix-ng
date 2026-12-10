@@ -131,7 +131,7 @@ void AssistSession::endInput(int64_t now) {
   }
 }
 bool AssistSession::audio(const StreamEvent& e, int64_t now) {
-  if (now < e.hostAtMs || now - e.hostAtMs > 250) return false;
+  if (!e.fromHistory && (now < e.hostAtMs || now - e.hostAtMs > 250)) return false;
   std::string bytes(1, static_cast<char>(handler_));
   bytes.reserve(1 + e.samples.size() * 2);
   for (int16_t sample : e.samples) {

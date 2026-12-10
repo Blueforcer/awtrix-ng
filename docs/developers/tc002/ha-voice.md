@@ -48,7 +48,8 @@ MQTT and the API open the app instead ([A trigger](voice-module.md#a-trigger)).
   settings panel, stops competing playback and waits for the speaker's stop acknowledgement.
   Letting go afterwards ends nothing. A detected wake word starts a request the same way
   ([Wake word](wake-word.md)).
-- The Home Assistant house on the panel wakes up into a face. The user speaks when the house opens
+- The Home Assistant house on the panel wakes up into a face. With the wake word the question may
+  follow at once (see [Wake word](wake-word.md)); after a hold the user speaks when the house opens
   its mouth and the level bars appear. While the house smiles next to a row of dim dots, Home
   Assistant is preparing recognition and no microphone audio is captured yet.
 - Home Assistant's voice activity detection ends the input: the run request sends no `no_vad`, and

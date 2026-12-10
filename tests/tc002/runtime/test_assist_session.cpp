@@ -278,6 +278,21 @@ void aFailedRequestLeavesTheClockReady() {
     check(r.session.lastError().empty(), "a new setting forgets it");
   }
 }
+void sendsWhatTheHubHeldBack() {
+  Rig r;
+  r.begin();
+  r.stt();
+  const std::vector<int16_t> pcm(24, 5);
+  StreamEvent held{2, StreamEvent::Kind::Audio, 0, 0, 0, false, pcm, {}};
+  held.fromHistory = true;
+  r.session.receive(held, 5000);
+  check(r.session.state() == AssistSession::State::Listening && r.sent.back().second &&
+            r.sent.back().first.size() == 49,
+        "audio the hub replays from before the start goes to HA, though its capture time is gone");
+  r.session.receive({2, StreamEvent::Kind::Audio, 24, 0, 0, false, pcm, {}}, 5001);
+  check(r.session.lastError() == "audioTooSlow", "live audio still has to be fresh");
+}
+
 int main() {
   {
     int64_t local = 0;
@@ -387,6 +402,7 @@ int main() {
   enabledFollowsTheAssistant();
   aBlockingReasonOutlivesTheRetry();
   aFailedRequestLeavesTheClockReady();
+  sendsWhatTheHubHeldBack();
   {
     Rig r;
     r.begin();

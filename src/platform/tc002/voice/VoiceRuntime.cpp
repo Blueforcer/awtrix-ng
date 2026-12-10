@@ -6,9 +6,11 @@
 #include "platform/tc002/voice/StreamClock.h"
 
 namespace awtrix::tc002::voice {
-VoiceRuntime::VoiceRuntime(std::string directory, VoiceSpeaker& speaker, MicrophonePort microphone)
+VoiceRuntime::VoiceRuntime(std::string directory, VoiceSpeaker& speaker, MicrophonePort microphone,
+                           std::function<void(MicrophoneMark)> startFrom)
     : config_(std::move(directory)),
       speaker_(speaker),
+      startFrom_(std::move(startFrom)),
       download_("/tmp", "awtrix-voice", {2 * 1024 * 1024, 15000, false, nullptr}),
       session_({[this](std::string bytes, bool binary) {
                   return socket_.send(std::move(bytes), binary);
@@ -30,7 +32,8 @@ void VoiceRuntime::receive(const StreamEvent& event, int64_t now) {
     return;
   }
   auto localized = event;
-  if (!localizeCaptureTime(event.hostAtMs, posix::monotonicMs(), now,
+  if (!event.fromHistory &&
+      !localizeCaptureTime(event.hostAtMs, posix::monotonicMs(), now,
                            localized.hostAtMs))
     localized.error = "Invalid or stale microphone timestamp";
   session_.receive(localized, now);
@@ -64,12 +67,13 @@ bool VoiceRuntime::updateConfig(std::string_view json, ConfigStore::Rejection& r
   loaded_ = true;
   return true;
 }
-bool VoiceRuntime::begin(int64_t now) {
+bool VoiceRuntime::begin(int64_t now, MicrophoneMark from) {
   if (!session_.ready() || !speaker_.available()) return false;
   if (!voiceChannel_) voiceChannel_ = speaker_.claimVoiceChannel();
   if (!voiceChannel_) return false;
   pendingStart_ = true;
   startAt_ = now;
+  from_ = from;
   overlay_.reset(now);
   return true;
 }
@@ -123,6 +127,9 @@ void VoiceRuntime::startPending(int64_t now) {
     endInput(now);
   else if (speaker_.quiet()) {
     pendingStart_ = false;
+    // What was said since the request began goes along, so the question may follow the wake word
+    // at once. The hub replays it when Home Assistant lets the capture start.
+    if (startFrom_) startFrom_(from_);
     session_.begin(now);
   }
 }

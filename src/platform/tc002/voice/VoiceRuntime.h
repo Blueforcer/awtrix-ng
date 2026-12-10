@@ -11,10 +11,12 @@
 namespace awtrix::tc002::voice {
 class VoiceRuntime : public AssistantRouter::Voice {
  public:
-  VoiceRuntime(std::string directory, VoiceSpeaker& speaker, MicrophonePort microphone);
+  // startFrom sets where the microphone's next start begins, as MicrophoneHub::Consumer::startFrom.
+  VoiceRuntime(std::string directory, VoiceSpeaker& speaker, MicrophonePort microphone,
+               std::function<void(MicrophoneMark)> startFrom = {});
   ~VoiceRuntime() override;
   void tick(int64_t now, bool allowed);
-  bool begin(int64_t now) override;
+  bool begin(int64_t now, MicrophoneMark from) override;
   void endInput(int64_t now);
   void receive(const StreamEvent& event, int64_t now);
   void cancel();
@@ -56,6 +58,8 @@ class VoiceRuntime : public AssistantRouter::Voice {
   void stopSpeaker();
   ConfigStore config_;
   VoiceSpeaker& speaker_;
+  std::function<void(MicrophoneMark)> startFrom_;
+  MicrophoneMark from_;
   WebSocket socket_;
   net::FileDownload download_;
   AssistSession session_;

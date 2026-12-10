@@ -40,7 +40,8 @@ VoiceStack::VoiceStack(const Setup& setup)
   voiceMicrophone_ = hub_.attach([this](const StreamEvent& e, int64_t now) {
     if (runtime_) runtime_->receive(e, now);
   });
-  runtime_ = std::make_unique<VoiceRuntime>(setup.configDirectory, *speaker_, voiceMicrophone_.port());
+  runtime_ = std::make_unique<VoiceRuntime>(setup.configDirectory, *speaker_, voiceMicrophone_.port(),
+                                            [this](MicrophoneMark mark) { voiceMicrophone_.startFrom(mark); });
   api_.emplace(*runtime_, wake_ != nullptr,
                VoiceApi::Hooks{[this] { return router_->apps(); },
                                [this] { return start(VoiceTrigger::Api); },
