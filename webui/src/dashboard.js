@@ -78,6 +78,10 @@ function viewDash(view){
   // kelvin, because the firmware lets kelvin win when both arrive and keeps
   // any field a PUT leaves out.
   let moodOn=false;
+  // A poll answer fetched before or during a mood-light request must not
+  // paint over the state that request is settling: seq stamps each request,
+  // busy counts the ones still in flight.
+  let moodSeq=0,moodBusy=0;
   const moodBody=()=>{
     const brightness=clamp(Math.round(Number(moodBri.value))||0,0,255);
     if(moodKelvinRadio.checked){
@@ -87,16 +91,21 @@ function viewDash(view){
     return{color:moodPick.get(),brightness};
   };
   const applyMood=async()=>{
-    await req('PUT','/api/v1/display/moodlight',moodBody());
-    moodOn=true;moodSw.input.checked=true;
+    moodSeq++;moodBusy++;
+    try{
+      await req('PUT','/api/v1/display/moodlight',moodBody());
+      moodOn=true;moodSw.input.checked=true;
+    }finally{moodBusy--;}
   };
   const moodSw=mkSwitch(false,async()=>{
     if(moodSw.input.checked){
       try{await applyMood();}
       catch(e){moodSw.input.checked=moodOn;toastErr(e);}
     }else{
+      moodSeq++;moodBusy++;
       try{await req('DELETE','/api/v1/display/moodlight');moodOn=false;}
       catch(e){moodSw.input.checked=moodOn;toastErr(e);}
+      finally{moodBusy--;}
     }
   });
   moodSw.input.setAttribute('aria-label',t('moodOn'));
@@ -145,7 +154,8 @@ function viewDash(view){
     catch(e){moodSw.input.checked=moodOn;toastErr(e);}
     moodSave.disabled=false;
   });
-  const paintMood=m=>{
+  const paintMood=(m,seq)=>{
+    if(moodBusy||seq!==moodSeq)return;
     moodOn=!!m;
     moodSw.input.checked=moodOn;
     if(!m)return;
@@ -154,7 +164,8 @@ function viewDash(view){
     const b=clamp(Math.round(Number(m.brightness))||0,0,255);
     moodBri.value=b;moodBriVal.replaceChildren(String(b));
   };
-  api('/api/v1/display').then(({data})=>paintMood(data&&data.moodlight)).catch(()=>{});
+  const moodSeq0=moodSeq;
+  api('/api/v1/display').then(({data})=>paintMood(data&&data.moodlight,moodSeq0)).catch(()=>{});
   const moodNode=el('section',{class:'section wide',id:'moodlight'},
     el('header',null,el('h2',null,t('mood')),el('div',{class:'ghelp'},t('moodH'))),
     el('div',{class:'rows'},
@@ -257,7 +268,9 @@ function viewDash(view){
     powerSw.input.checked=!!data.matrixPower;
     if(document.activeElement!==bri){bri.value=data.brightness;briVal.replaceChildren(String(data.brightness));}
     renderVitals(data);
-    try{paintMood((await api('/api/v1/display',{timeout:4000})).data.moodlight);}
-    catch(e){}
+    try{
+      const seq=moodSeq;
+      paintMood((await api('/api/v1/display',{timeout:4000})).data.moodlight,seq);
+    }catch(e){}
   },2000);
 }

@@ -1,21 +1,31 @@
-const { boot, goto, flush } = require('./harness');
+const { boot, goto, flush, useFakeTimers } = require('./harness');
+const restoreTimers = useFakeTimers();
 
 // The mock backend has no moodlight route, so capture PUT/DELETE here and
 // mirror the reply into store.display the way the firmware would: a PUT
 // stores color (or white for a kelvin-only body) and brightness, a DELETE
 // clears it. GET /api/v1/display then reports it back to the poller.
-function captureMoodlight(window, store) {
+function captureMoodlight(window, store, ctl = {}) {
   const calls = [];
   const device = window.fetch;
+  const answer = (method, body) => {
+    store.display.moodlight = method === 'PUT'
+      ? { color: (body && body.color) || '#FFFFFF', brightness: body && body.brightness }
+      : null;
+    return { ok: true, status: 200, text: async () => '{"ok":true}' };
+  };
   window.fetch = (url, o = {}) => {
     const method = (o.method || 'GET').toUpperCase();
     if (String(url) === '/api/v1/display/moodlight' && (method === 'PUT' || method === 'DELETE')) {
       const body = o.body ? JSON.parse(o.body) : null;
       calls.push({ method, body, raw: o.body || '' });
-      store.display.moodlight = method === 'PUT'
-        ? { color: (body && body.color) || '#FFFFFF', brightness: body && body.brightness }
-        : null;
-      return Promise.resolve({ ok: true, status: 200, text: async () => '{"ok":true}' });
+      // ctl.fail: that method's request rejects, as a dropped connection would.
+      if (ctl.fail === method) return Promise.reject(new Error('network down'));
+      // ctl.hold: keep the request pending until the test calls ctl.release().
+      if (ctl.hold === method) return new Promise(resolve => {
+        ctl.release = () => resolve(answer(method, body));
+      });
+      return Promise.resolve(answer(method, body));
     }
     return device(url, o);
   };
@@ -28,10 +38,10 @@ function assert(cond, msg) {
   else { fail++; console.error('  ✗ ' + msg); }
 }
 
-async function openDashboard(moodlight) {
+async function openDashboard(moodlight, ctl) {
   const ctx = await boot();
   ctx.store.display = { power: true, overlay: null, overlaySettings: { speed: 1 }, moodlight };
-  const calls = captureMoodlight(ctx.window, ctx.store);
+  const calls = captureMoodlight(ctx.window, ctx.store, ctl);
   await goto(ctx.window, '#/system');
   await goto(ctx.window, '#/');
   await flush(40);
@@ -183,13 +193,131 @@ async function testBrightnessClamp() {
   d.window.close();
 }
 
+const displayGets = d => d.netlog.filter(l => l === 'GET /api/v1/display').length;
+
+// Advance fake time until the dashboard poller fetches the display again.
+async function awaitNextPoll(d, before) {
+  for (let i = 0; i < 60 && displayGets(d) <= before; i++) await flush(100);
+  assert(displayGets(d) > before, 'a poll fetched /api/v1/display again');
+}
+
+// A poll that arrives while a moodlight PUT is still in flight reports the
+// pre-PUT state; it must not flip the switch the user just toggled.
+async function testPollDuringPendingPut() {
+  const ctl = { hold: 'PUT' };
+  const d = await openDashboard(null, ctl);
+  const sw = d.onSwitch();
+  assert(sw && !sw.checked, 'switch is off before the held PUT');
+  const before = displayGets(d);
+  sw.checked = true;
+  fire(d.window, sw, 'change');
+  await flush(40);
+  assert(d.calls.length === 1 && d.calls[0].method === 'PUT',
+    'the PUT was issued and is held pending');
+  assert(sw.checked, 'switch shows the toggled state while the PUT is pending');
+  await awaitNextPoll(d, before);
+  assert(sw.checked, 'a stale poll during the pending PUT does not flip the switch back');
+  assert(!d.store.display.moodlight, 'the held PUT has not reached the device yet');
+  ctl.release();
+  await flush(40);
+  assert(sw.checked, 'switch stays on once the PUT lands');
+  const beforeRelease = displayGets(d);
+  await awaitNextPoll(d, beforeRelease);
+  assert(sw.checked, 'the next poll keeps the switch on (moodOn settled true)');
+  d.window.close();
+}
+
+async function testFailedPutReverts() {
+  const ctl = { fail: 'PUT' };
+  const d = await openDashboard(null, ctl);
+  const sw = d.onSwitch();
+  assert(sw && !sw.checked, 'switch is off before the failing PUT');
+  sw.checked = true;
+  fire(d.window, sw, 'change');
+  await flush(40);
+  assert(d.calls.some(c => c.method === 'PUT'), 'the failing PUT was attempted');
+  assert(!sw.checked, 'switch reverts off when the PUT fails');
+  assert(!d.store.display.moodlight, 'a failed PUT leaves the device off');
+  const before = displayGets(d);
+  await awaitNextPoll(d, before);
+  assert(!sw.checked, 'a poll after the failed PUT keeps the switch off');
+  ctl.fail = null;
+  sw.checked = true;
+  fire(d.window, sw, 'change');
+  await flush(40);
+  assert(sw.checked, 'switch turns on after a successful PUT');
+  ctl.fail = 'PUT';
+  d.saveBtn().click();
+  await flush(40);
+  assert(sw.checked, 'switch stays on when a Save PUT fails');
+  d.window.close();
+}
+
+async function testFailedDeleteReverts() {
+  const ctl = { fail: 'DELETE' };
+  const d = await openDashboard({ color: '#FF0000', brightness: 200 }, ctl);
+  const sw = d.onSwitch();
+  assert(sw && sw.checked, 'switch is on before the failing DELETE');
+  sw.checked = false;
+  fire(d.window, sw, 'change');
+  await flush(40);
+  assert(d.calls.some(c => c.method === 'DELETE'), 'the failing DELETE was attempted');
+  assert(sw.checked, 'switch reverts on when the DELETE fails');
+  assert(d.store.display.moodlight && d.store.display.moodlight.color === '#FF0000',
+    'a failed DELETE leaves the device on');
+  const before = displayGets(d);
+  await awaitNextPoll(d, before);
+  assert(sw.checked, 'a poll after the failed DELETE keeps the switch on');
+  ctl.fail = null;
+  sw.checked = false;
+  fire(d.window, sw, 'change');
+  await flush(40);
+  assert(!sw.checked, 'switch turns off after a successful DELETE');
+  assert(!d.store.display.moodlight, 'a successful DELETE clears the device');
+  d.window.close();
+}
+
+// While the kelvin field is focused with a typed value, a poll reporting a
+// different color and brightness must not clobber what the user is typing.
+async function testKelvinFieldSurvivesPoll() {
+  const d = await openDashboard({ color: '#FF0000', brightness: 200 });
+  chooseSource(d, true);
+  const num = d.kelvinNum();
+  num.focus();
+  num.value = '3000';
+  fire(d.window, num, 'input');
+  await flush(20);
+  assert(d.window.document.activeElement === num, 'the kelvin field holds focus while typing');
+  d.store.display.moodlight = { color: '#00FF00', brightness: 55 };
+  const before = displayGets(d);
+  await awaitNextPoll(d, before);
+  assert(num.value === '3000', 'a poll does not clobber the typed kelvin value');
+  assert(Number(d.kelvinRange().value) === 3000, 'a poll does not move the kelvin slider');
+  assert(Number(d.moodBri().value) === 200,
+    'a poll does not move the brightness slider while typing');
+  assert(d.colorInput().value.toUpperCase() === '#FF0000',
+    'a poll does not repaint the color while typing');
+  num.blur();
+  const beforeBlur = displayGets(d);
+  await awaitNextPoll(d, beforeBlur);
+  assert(Number(d.moodBri().value) === 55, 'after blur the next poll paints the reported brightness');
+  assert(d.colorInput().value.toUpperCase() === '#00FF00',
+    'after blur the next poll paints the reported color');
+  d.window.close();
+}
+
 async function main() {
   await testOnOffRoundTrip();
   await testKelvinColorExclusivity();
   await testEmptyBodyNeverSent();
   await testBrightnessClamp();
+  await testPollDuringPendingPut();
+  await testFailedPutReverts();
+  await testFailedDeleteReverts();
+  await testKelvinFieldSurvivesPoll();
   await flush(20);
   console.log(`moodlight: ${pass} passed, ${fail} failed`);
+  restoreTimers();
   process.exit(fail ? 1 : 0);
 }
 main();
