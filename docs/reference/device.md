@@ -267,6 +267,9 @@ An example. The tables below explain every key.
     `batteryPercent`, `batteryVoltage` and `lowBattery` are **left out completely** – not `null`,
     not `0` – until the clock has reported its battery.
 <!-- /only -->
+<!-- only tc002 -->
+`temperature`, `temperatureRaw`, `humidity`, `humidityRaw`, `pressureHpa` and `sensorType` never appear in this device state: the host has no local sensor, and the readings a remote host receives from its clock over the wire carry only the calibrated values, with no raw values or sensor type.
+<!-- /only -->
 
 ## Always-present fields
 

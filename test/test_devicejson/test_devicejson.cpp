@@ -188,7 +188,29 @@ static void test_raw_humidity_stays_out_without_a_humidity_sensor() {
   const std::string json = buildDeviceJson(f.engine, "a1b2c3d4e5f6", facts);
   TEST_ASSERT_NOT_EQUAL(std::string::npos, json.find(R"("temperatureRaw":30.5)"));
   TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidity")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidityRaw")"));
   TEST_ASSERT_NOT_EQUAL(std::string::npos, json.find(R"("sensorType":"BMP280")"));
+}
+
+// The remote host gets only calibrated values over the wire: RemoteRole::takeReadings writes
+// rt.temperatureC / rt.humidity directly and never calls applySensorReading, and the wire
+// Sensors (RemoteWire) carry no raw values or sensor type. So the calibrated keys are
+// reported, but the raw keys and sensorType stay out; do not "fix" this by expecting raw keys.
+static void test_remote_path_reports_calibrated_values_without_raw_or_type() {
+  Fixture f;
+  RuntimeState& rt = f.engine.state().runtime();
+  rt.hasTemperatureRaw = false;
+  rt.hasHumidityRaw = false;
+
+  DeviceFacts facts = esp32Facts();
+  facts.hasTemperature = true;
+  facts.hasHumidity = true;
+  // sensorType left empty (the default), as no sensor type crosses the wire.
+  const std::string json = buildDeviceJson(f.engine, "a1b2c3d4e5f6", facts);
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, json.find(R"("temperature":21.5)"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("temperatureRaw")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidityRaw")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("sensorType")"));
 }
 
 static void test_mirror_status_reports_the_followed_clock() {
@@ -213,6 +235,7 @@ int main() {
   RUN_TEST(test_no_sensor_leaves_raw_fields_and_type_out);
   RUN_TEST(test_a_found_sensor_without_a_reading_reports_no_raw);
   RUN_TEST(test_raw_humidity_stays_out_without_a_humidity_sensor);
+  RUN_TEST(test_remote_path_reports_calibrated_values_without_raw_or_type);
   RUN_TEST(test_members_a_platform_cannot_measure_are_left_out);
   RUN_TEST(test_mirror_status_reports_the_followed_clock);
   RUN_TEST(test_platform_members_follow_the_shared_ones);

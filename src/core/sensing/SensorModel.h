@@ -11,6 +11,7 @@ namespace awtrix {
 // chip value, before the calibration offset, and the offset value every app and API has always
 // seen. A reading the sensor did not produce (absent, or not a finite number) leaves the state
 // untouched, so the raw fields never carry a made-up value.
+// Like temperatureC itself, a stale raw value is kept when readings stop; nothing here clears it.
 inline void applySensorReading(RuntimeState& rt, const SensorReading& reading, float tempOffset,
                                float humOffset) {
   if (!reading.present) return;
