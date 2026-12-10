@@ -7,7 +7,8 @@ const FIELDS={
  brightness:F('bright','slider','Brightness',BRI_H,{min:0,max:255}),
  autoBrightness:F('bright','toggle','Auto brightness','Follows the ambient light sensor.'),
  power:F('bright','toggle','Display on','Turns the matrix off without cutting power.'),
- appDurationMs:F('apps','number','Time per app','How long each app stays.',{min:0,max:3600000,step:500,unit:'ms'}),
+ // Max is ESP32 32-bit LONG_MAX: mkLong stores no bound, API validation rejects above it, and the non-validated apply path maps out-of-range to 0.
+ appDurationMs:F('apps','number','Time per app','How long each app stays.',{min:0,max:2147483647,step:500,unit:'ms'}),
  autoTransition:F('apps','toggle','Auto rotation','Moves to the next app on its own.'),
  transitionDurationMs:F('apps','number','Transition duration','Length of the switch. 0 = instant.',{min:0,max:2147483647,unit:'ms'}),
  transitionEffect:F('apps','select','Transition effect','Animation between two apps.',{opt:'transitions'}),
@@ -39,7 +40,8 @@ const FIELDS={
  overlay:F('overlay','select','Overlay','Not linked to real weather.',{opt:[['','None']].concat(OVERLAYS.map(o=>[o,o[0].toUpperCase()+o.slice(1)]))}),
  overlaySpeed:F('overlay','slider','Overlay speed','100 % = normal speed.',{min:10,max:200,step:5,unit:'%'}),
  saturation:F('color','slider','Saturation','0 % = grayscale.',{min:0,max:100,unit:'%'}),
- gamma:F('color','number','Gamma','Higher = darker mid-tones.',{min:1,step:0.1}),
+ // No min: HTML min is inclusive and cannot express exclusiveMinimum 0; firmware validation rejects <= 0.
+ gamma:F('color','number','Gamma','Higher = darker mid-tones.',{step:0.01}),
  colorCorrection:F('color','color','Color correction','Fixes a color cast. White = off.'),
  colorTint:F('color','color','Color tint','Tints the whole display. White = off.'),
 };

@@ -177,16 +177,16 @@ async function testFieldRanges() {
   const inputFor = key => control(doc, key)?.querySelector('input');
   const appDuration = inputFor('appDurationMs');
   assert(appDuration?.type === 'number' && appDuration.getAttribute('min') === '0' &&
-    appDuration.getAttribute('max') === '3600000' && appDuration.getAttribute('step') === '500',
-    'appDurationMs allows 0 up to 3600000 in 500 ms steps');
+    appDuration.getAttribute('max') === '2147483647' && appDuration.getAttribute('step') === '500',
+    'appDurationMs allows 0 up to LONG_MAX in 500 ms steps');
   const transition = inputFor('transitionDurationMs');
   assert(transition?.type === 'number' && transition.getAttribute('min') === '0' &&
     transition.getAttribute('max') === '2147483647',
     'transitionDurationMs allows up to the API int32 maximum, not just 5000');
   const gamma = inputFor('gamma');
-  assert(gamma?.type === 'number' && gamma.getAttribute('min') === '1' &&
-    gamma.getAttribute('max') === null && gamma.getAttribute('step') === '0.1',
-    'gamma has no upper limit above 3');
+  assert(gamma?.type === 'number' && gamma.getAttribute('min') === null &&
+    gamma.getAttribute('max') === null && gamma.getAttribute('step') === '0.01',
+    'gamma has no min or max in the UI and steps by 0.01');
   const scrollSpeed = inputFor('scroll.speed');
   assert(scrollSpeed?.type === 'number' && scrollSpeed.getAttribute('min') === '0' &&
     scrollSpeed.getAttribute('max') === null &&
@@ -201,6 +201,18 @@ async function testFieldRanges() {
   assert(store.settingsPatch?.appDurationMs === 0 && store.settingsPatch?.transitionDurationMs === 6000 &&
     store.settingsPatch?.gamma === 4.5 && store.settingsPatch?.scroll?.speed === 250,
     'the boundary values reach the PATCH body unchanged');
+  await change(window, appDuration, 2147483647);
+  await change(window, gamma, 0.5);
+  doc.querySelector('#savebar .pri').click();
+  await flush(60);
+  assert(store.settingsPatch?.appDurationMs === 2147483647 && store.settingsPatch?.gamma === 0.5,
+    'appDurationMs at LONG_MAX and gamma 0.5 reach the PATCH body unchanged');
+  for (const v of [0.05, 2.25]) {
+    await change(window, gamma, v);
+    doc.querySelector('#savebar .pri').click();
+    await flush(60);
+    assert(store.settingsPatch?.gamma === v, `gamma ${v} reaches the PATCH body unchanged`);
+  }
   await goto(window, '#/system');
   const webPort = inputFor('webPort');
   assert(webPort?.type === 'number' && webPort.getAttribute('min') === '0' &&
