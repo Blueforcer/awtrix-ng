@@ -125,6 +125,33 @@ For a finer step than the three levels, choose **Custom** and enter a **Cutoff**
 It is saved when you leave the field or press Enter. A lower value hears you from further away and
 starts by mistake more often. Choosing a level again replaces it.
 
+## Your own wake word
+
+The clock can listen for a word of your own instead of "Hey AWTRIX". It needs a
+[microWakeWord](https://github.com/kahrendt/microWakeWord) model for that: a small `.tflite` file and
+the `.json` file that belongs to it. The ready-made models of ESPHome fit, and so do models you
+train yourself with the microWakeWord tools.
+
+1. Get the model and its settings, for example `hey_jarvis.tflite` and `hey_jarvis.json`.
+2. In the web UI, go to **System → Voice assistant**. With **Wake word** on, **Word** shows the word
+   the clock listens for.
+3. Press **Upload** and choose both files together.
+
+The clock checks the model and listens for the new word within a second. **Word** and the help under
+**Wake word** show its name. The clock keeps the word across restarts and updates. **Use built-in**
+goes back to "Hey AWTRIX". A factory reset removes your word.
+
+The clock takes a streaming microWakeWord model of at most 512 KB for features every 10 ms, as
+ESPHome uses them, with settings that name `probability_cutoff` and `sliding_window_size`, at the
+top or under `micro` as in ESPHome's files. **Sensitivity** and **Cutoff** work with your word too:
+**Normal** uses the cutoff from its settings.
+
+If the clock refuses a word, it says why, and the word in use stays. If the files of your word are
+damaged, for example by a power cut while saving, **Word** says *Your upload is not used* and why,
+and the clock listens for "Hey AWTRIX" until you upload the word again.
+
+For scripts and tools: [`/api/v1/voice/wake-word`](../reference/http.md#get-apiv1voicewake-word).
+
 ## Commands for the clock's room
 
 Assist can take "turn on the lights" to mean the lights in the room the clock stands in. For that,
@@ -307,7 +334,7 @@ stored on the clock. With **Assistant** on **Off**, the microphone is not used f
 all.
 
 With **Wake word** on, the microphone listens all the time while the assistant is ready, and while
-an app answers. The clock itself listens for "Hey AWTRIX". While it listens, it keeps at most the
+an app answers. The clock itself listens for its wake word. While it listens, it keeps at most the
 last second of sound in memory and stores nothing. Only the request after the wake word goes to
 Home Assistant.
 

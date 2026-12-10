@@ -40,7 +40,8 @@ struct Rig {
   Speaker speaker;
   std::vector<StreamControl> microphone;
   bool startable = true, listening = false;
-  std::string appProblem, wakeProblem;
+  std::string appProblem, wakeProblem, wakeName;
+  bool wakeUploaded = false;
   unsigned starts = 0;
   VoiceRuntime runtime;
   VoiceApi api;
@@ -60,7 +61,9 @@ struct Rig {
                             },
                             [this] { return listening; },
                             [this] { return wakeProblem.c_str(); },
-                            [this] { return appProblem.c_str(); }}) {}
+                            [this] { return appProblem.c_str(); },
+                            [this] { return wakeName; },
+                            [this] { return wakeUploaded; }}) {}
 
   httplib::Response call(const std::string& method, const std::string& path, const std::string& body = {},
                          bool trusted = true, const std::string& origin = "http://clock.local") {
@@ -128,6 +131,20 @@ void settingsAnswer(const fs::path& root) {
   response = bare.call("GET", "/api/v1/voice");
   check(has(response, R"("wakeWordAvailable":false)"), "without a wake word: " + response.body);
   check(has(rig.call("GET", "/api/v1/voice"), R"("wakeListening":false)"), "it does not listen yet");
+  rig.wakeName = "Hey Mycroft";
+  rig.wakeUploaded = true;
+  response = rig.call("GET", "/api/v1/voice");
+  check(has(response, R"("wakeWordName":"Hey Mycroft","wakeWordUploaded":true)"),
+        "the settings name the word and whether it was uploaded: " + response.body);
+  VoiceApi hookless(rig.runtime, true, VoiceApi::Hooks{[] { return std::vector<std::string>{}; },
+                                                        [] { return false; }, [] { return false; },
+                                                        [] { return ""; }, [] { return ""; }, {}, {}});
+  httplib::Request get;
+  get.method = "GET";
+  get.path = "/api/v1/voice";
+  httplib::Response plain;
+  hookless.handle(get, plain);
+  check(has(plain, R"("wakeWordName":"","wakeWordUploaded":false)"), "without a name to tell: " + plain.body);
   rig.listening = true;
   check(has(rig.call("GET", "/api/v1/voice"), R"("wakeListening":true)"), "and says so once it does");
 }

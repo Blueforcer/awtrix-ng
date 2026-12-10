@@ -5,7 +5,7 @@ only: [tc002]
 # TC002 wake word
 
 The TC002 can start its voice assistant, [Home Assistant Voice](ha-voice.md) or an app that uses
-the [voice module](voice-module.md), when it hears "Hey AWTRIX". The clock
+the [voice module](voice-module.md), when it hears "Hey AWTRIX" or a word its owner uploaded. The clock
 detects the word itself: it runs a [microWakeWord](https://github.com/kahrendt/microWakeWord) v2
 streaming model on the continuous microphone stream ([Continuous microphone audio](audio-gate.md)),
 and nothing leaves the clock before a detection. The code is in
@@ -58,9 +58,22 @@ the file cannot be used by then, it writes that to the log and tries again every
 To ship another model, replace both files with the trainer's `model.tflite` and `custom.json` under
 these names. The bundle tools accept the two files only together.
 
+### An uploaded word
+
+`WakeWords` keeps one model the owner uploaded in place of the release's, through
+[`/api/v1/voice/wake-word`](../../reference/http.md#get-apiv1voicewake-word). It checks an upload as
+the listener would, in memory: `parseModelSettings`, then `WakeDetector` `load` and `configure`. A
+`SHA256` in the settings must be the model's. It keeps the pair as `wake.tflite` and `wake.json` in
+`wake-word/` beside the data directory, so that updates keep it and only a factory reset removes it.
+`wake.json` takes the release's form: `DisplayName`, `probability_cutoff`, `sliding_window_size`,
+`SizeBytes` and `SHA256`. The model is written first, the settings last, both atomically. At boot a
+pair whose digest does not match, or that cannot be read or used, gives way to the release's model,
+and the route's `error` says why. So does an upload the listener then cannot open.
+
 `WakeListener::useModel` hands a new model to the listener. From its next tick, the stream under way
 stops, detections not yet reported are dropped, and once the worker has drained its blocks the old
 model goes. The next stream reads the new one, without the back-off of a model that failed before.
+`GET /api/v1/voice` names the word in `wakeWordName` and says `wakeWordUploaded`.
 
 ## Sensitivity
 
@@ -183,6 +196,8 @@ settings file, the stream states, detections, muting, the stop while Voice is bu
 the model leaving memory while the setting is off, a level that applies at once and to a model
 loaded again, a cutoff of its own, a change of model while it listens or while it is off, the lost
 microphone and the back-off that starts over when listening is wanted again.
+`test_wake_words.cpp` covers uploads in both settings forms, every refusal, the own-page rule,
+removal, damaged pairs at boot, writes that fail and the factory reset.
 `test_assist_session.cpp` covers the `wakeWord`, `wakeSensitivity` and
 `wakeCutoff` settings. `test_endpointer.cpp` covers the endpointer's decisions on exact voice patterns
 and the model on speech of the English voice pack, a pause within a sentence and room noise, also on qemu-arm. No
