@@ -2,6 +2,8 @@
 
 #include <stdlib.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -20,11 +22,18 @@ namespace {
 namespace fs = std::filesystem;
 
 struct Speaker final : tc002::voice::VoiceSpeaker {
+  // The files it was asked to play; with refuses set it plays nothing.
+  std::vector<std::string> played;
+  bool refuses = false;
   bool available() const override { return true; }
   posix::Hold claimVoiceChannel() override { return posix::Hold([] {}); }
   posix::Hold holdMusic() override { return posix::Hold([] {}); }
   bool quiet() const override { return true; }
-  bool play(const std::string&) override { return true; }
+  bool play(const std::string& path) override {
+    if (refuses) return false;
+    played.push_back(path);
+    return true;
+  }
   void stop() override {}
   bool finished() const override { return true; }
   bool heard() const override { return true; }
@@ -147,6 +156,52 @@ void settingsAnswer(const fs::path& root) {
   check(has(plain, R"("wakeWordName":"","wakeWordUploaded":false)"), "without a name to tell: " + plain.body);
   rig.listening = true;
   check(has(rig.call("GET", "/api/v1/voice"), R"("wakeListening":true)"), "and says so once it does");
+  response = rig.call("GET", "/api/v1/voice");
+  check(has(response, R"("confirm":"speech","confirmAreas":[])") && has(response, R"("areas":[],"areasError":"")"),
+        "the settings name the confirmation and the areas to choose from, none yet: " + response.body);
+}
+
+// The tone that confirms a command: a short WAV of two notes, written into the private folder when it
+// first plays, kept, and written again when it is gone or cut short.
+void theToneIsWrittenOnceAndPlayed(const fs::path& root) {
+  const std::string wav = tc002::voice::confirmToneWav();
+  const auto word = [&wav](std::size_t at) {
+    return static_cast<uint32_t>(static_cast<uint8_t>(wav[at])) |
+           static_cast<uint32_t>(static_cast<uint8_t>(wav[at + 1])) << 8 |
+           static_cast<uint32_t>(static_cast<uint8_t>(wav[at + 2])) << 16 |
+           static_cast<uint32_t>(static_cast<uint8_t>(wav[at + 3])) << 24;
+  };
+  const auto sample = [&wav](std::size_t index) {
+    const std::size_t at = 44 + index * 2;
+    return static_cast<int16_t>(static_cast<uint16_t>(static_cast<uint8_t>(wav[at]) |
+                                                      static_cast<uint8_t>(wav[at + 1]) << 8));
+  };
+  require(wav.size() > 44, "a tone");
+  const std::size_t samples = (wav.size() - 44) / 2;
+  check(wav.compare(0, 4, "RIFF") == 0 && wav.compare(8, 4, "WAVE") == 0 && word(24) == 22050 &&
+            word(40) == samples * 2 && (wav.size() - 44) % 2 == 0,
+        "a mono WAV at 22050 Hz");
+  check(samples > 22050 / 4 && samples < 22050 / 2, "about a third of a second long");
+  int peak = 0;
+  for (std::size_t i = 0; i < samples; ++i) peak = std::max(peak, std::abs(static_cast<int>(sample(i))));
+  check(peak > 6000 && peak < 16000, "audible but well below full scale: " + std::to_string(peak));
+  check(std::abs(sample(0)) < 500 && std::abs(sample(samples - 1)) < 500, "it starts and ends without a click");
+  check(tc002::voice::confirmToneWav() == wav, "the same tone every time");
+
+  Rig rig(root, true);
+  const fs::path tone = rig.folder / "confirm-tone-1.wav";
+  check(rig.runtime.chime() && rig.speaker.played.size() == 1 && rig.speaker.played.back() == tone.string(),
+        "the tone plays from the private folder");
+  check(fs::is_regular_file(tone) && fs::file_size(tone) == wav.size(), "where it was written");
+  const auto written = fs::last_write_time(tone);
+  check(rig.runtime.chime() && fs::last_write_time(tone) == written && rig.speaker.played.size() == 2,
+        "and stays for the next time");
+  fs::resize_file(tone, 100);
+  check(rig.runtime.chime() && fs::file_size(tone) == wav.size(), "a tone cut short is written again");
+  fs::remove(tone);
+  check(rig.runtime.chime() && fs::file_size(tone) == wav.size(), "and so is a tone gone");
+  rig.speaker.refuses = true;
+  check(!rig.runtime.chime(), "a speaker that plays nothing plays no tone, and the answer plays instead");
 }
 
 void aLostMicrophoneIsReported(const fs::path& root) {
@@ -364,6 +419,7 @@ int main() {
   onlyAnAnswerStops(root / "stop");
   theAnswerShowsOnceItIsHeard();
   onlyAnMp3PlaysWhileItLoads();
+  theToneIsWrittenOnceAndPlayed(root / "tone");
   fs::remove_all(root);
   return awtrix::test::finish("tc002-voice-runtime");
 }

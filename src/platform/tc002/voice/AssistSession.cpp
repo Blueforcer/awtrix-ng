@@ -1,6 +1,7 @@
 #include "VoiceErrors.h"
 #include "platform/tc002/voice/AssistSession.h"
 
+#include <algorithm>
 #include <climits>
 
 #include "core/api/JsonReader.h"
@@ -17,6 +18,16 @@ bool succeeded(const api::JsonReader& r) {
   bool success = false;
   api::memberValue(r, "success").asBool(success);
   return success;
+}
+// The settings page lists at most this many areas; a name longer than kMaxAreaNameBytes shows the id.
+constexpr std::size_t kMaxListedAreas = 100, kMaxAreaNameBytes = 200;
+// Home Assistant's error code, when it is a plain one, for the settings page.
+std::string errorCode(const api::JsonReader& r) {
+  std::string code = api::memberText(api::memberValue(r, "error"), "code");
+  const bool plain = !code.empty() && code.size() <= 40 && std::all_of(code.begin(), code.end(), [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+  });
+  return plain ? code : "failed";
 }
 }  // namespace
 const char* AssistSession::name(State state) {
@@ -53,6 +64,12 @@ void AssistSession::connecting(const Config& config, int64_t now) {
   state_ = State::Connecting;
   deadline_ = now + kConnectMs;
   supported_ = false;
+  // What lies in the chosen areas is looked up anew on this connection; the areas listed before
+  // stay on the settings page until Home Assistant lists them again.
+  areasList_ = lookup_ = 0;
+  areaEntities_.clear();
+  areaEntitiesKnown_ = false;
+  areasError_.clear();
   probeAt_ = now;
   microphone_.probe();
 }
@@ -88,7 +105,95 @@ bool AssistSession::begin(int64_t now, bool resume) {
   // A request that resumes a conversation ends quietly when nobody speaks, as a question back does.
   followUp_ = resume;
   followUps_ = 0;
+  lookUpAreas();
   return startRun(now);
+}
+// With the tone for chosen areas, every request asks Home Assistant anew what lies in them: a device
+// moved since still counts right. The answer comes while the question is still spoken.
+void AssistSession::lookUpAreas() {
+  if (config_.confirm != Confirm::Areas || config_.confirmAreas.empty() || request_ > INT_MAX - 4) return;
+  lookup_ = ++request_;
+  std::string json;
+  api::JsonWriter w(json);
+  w.beginObject()
+      .member("id", lookup_)
+      .member("type", "extract_from_target")
+      .key("target")
+      .beginObject()
+      .key("area_id")
+      .beginArray();
+  for (const std::string& area : config_.confirmAreas) w.value(area);
+  w.endArray().endObject().endObject();
+  // When it cannot go out, the request that follows fails the same way.
+  send(std::move(json));
+}
+void AssistSession::areasLookedUp(const api::JsonReader& r) {
+  auto entities = api::memberValue(api::memberValue(r, "result"), "referenced_entities");
+  if (!succeeded(r) || !entities.isArray() || !entities.enterArray()) {
+    // The entities of an earlier look-up on this connection still count.
+    areasError_ = errorCode(r);
+    return;
+  }
+  std::vector<std::string> found;
+  while (entities.nextElement()) {
+    std::string id;
+    if (entities.isString() && entities.appendString(id) && !id.empty()) found.push_back(std::move(id));
+    if (!entities.skipValue()) break;
+  }
+  std::sort(found.begin(), found.end());
+  areaEntities_ = std::move(found);
+  areaEntitiesKnown_ = true;
+  areasError_.clear();
+}
+void AssistSession::areasListed(const api::JsonReader& r) {
+  auto entries = api::memberValue(r, "result");
+  if (!succeeded(r) || !entries.isArray() || !entries.enterArray()) {
+    areas_ = "[]";
+    areasError_ = errorCode(r);
+    return;
+  }
+  std::string list;
+  api::JsonWriter w(list);
+  w.beginArray();
+  std::size_t listed = 0;
+  while (listed < kMaxListedAreas && entries.nextElement()) {
+    const std::string id = api::memberText(entries, "area_id");
+    std::string name = api::memberText(entries, "name");
+    if (name.empty() || name.size() > kMaxAreaNameBytes) name = id;
+    if (!id.empty() && id.size() <= kMaxAreaIdBytes) {
+      w.beginObject().member("id", id).member("name", name).endObject();
+      ++listed;
+    }
+    if (!entries.skipValue()) break;
+  }
+  w.endArray();
+  areas_ = std::move(list);
+}
+// Whether the answer only confirms a command Home Assistant carried out itself (processed_locally),
+// on entities only, all in the chosen areas if set, so the tone may play; all else is spoken.
+bool AssistSession::confirmsOnly(bool local, const api::JsonReader& output) const {
+  if (config_.confirm == Confirm::Speech || continues_ || !local) return false;
+  const bool areas = config_.confirm == Confirm::Areas;
+  if (areas && !areaEntitiesKnown_) return false;
+  const auto response = api::memberValue(output, "response");
+  if (api::memberText(response, "response_type") != "action_done") return false;
+  const auto data = api::memberValue(response, "data");
+  auto failed = api::memberValue(data, "failed");
+  if (!failed.isArray() || !failed.enterArray() || failed.nextElement()) return false;
+  auto success = api::memberValue(data, "success");
+  if (!success.isArray() || !success.enterArray()) return false;
+  bool switched = false;
+  while (success.nextElement()) {
+    // Home Assistant names an area or a floor it was asked for next to the entities it switched there.
+    if (api::memberText(success, "type") == "entity") {
+      const std::string id = api::memberText(success, "id");
+      if (id.empty() || (areas && !std::binary_search(areaEntities_.begin(), areaEntities_.end(), id)))
+        return false;
+      switched = true;
+    }
+    if (!success.skipValue()) return false;
+  }
+  return switched;
 }
 bool AssistSession::startRun(int64_t now) {
   if (request_ > INT_MAX - 2) {
@@ -98,7 +203,7 @@ bool AssistSession::startRun(int64_t now) {
   lastError_.clear();
   handler_ = -1;
   stt_ = recognitionEnded_ = runEnded_ = playbackEnded_ = false;
-  continues_ = spoke_ = early_ = false;
+  continues_ = spoke_ = early_ = confirmOnly_ = false;
   streamed_ = {};
   questionEnded_ = -1;
   microphone_.cancel();
@@ -266,7 +371,21 @@ bool AssistSession::authenticate(const std::string& type, int64_t now) {
         .member("id", list_)
         .member("type", "assist_pipeline/pipeline/list")
         .endObject();
-    if (!send(std::move(query))) fail(errors::haError, now);
+    if (!send(std::move(query))) {
+      fail(errors::haError, now);
+      return true;
+    }
+    if (config_.confirm == Confirm::Areas) {
+      // The areas to choose from, for the settings page; the clock answers also without them.
+      areasList_ = ++request_;
+      std::string areas;
+      api::JsonWriter(areas)
+          .beginObject()
+          .member("id", areasList_)
+          .member("type", "config/area_registry/list")
+          .endObject();
+      send(std::move(areas));
+    }
     return true;
   }
   return false;
@@ -314,6 +433,16 @@ void AssistSession::text(std::string_view json, int64_t now) {
   const auto id = number(r, "id");
   if (type == "result" && id == list_ && state_ == State::Connecting) {
     pipelinesListed(r, now);
+    return;
+  }
+  if (type == "result" && areasList_ > 0 && id == areasList_) {
+    areasList_ = 0;
+    areasListed(r);
+    return;
+  }
+  if (type == "result" && lookup_ > 0 && id == lookup_) {
+    lookup_ = 0;
+    areasLookedUp(r);
     return;
   }
   if (!busy() || id != run_) return;
@@ -403,6 +532,9 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
     const auto speech = api::memberValue(api::memberValue(output, "response"), "speech");
     const std::string said = api::memberText(api::memberValue(speech, "plain"), "speech");
     continues_ = more || said.find('?') != std::string::npos;
+    bool local = false;
+    api::memberValue(data, "processed_locally").asBool(local);
+    confirmOnly_ = confirmsOnly(local, output);
     if (std::string id = api::memberText(output, "conversation_id"); !id.empty()) conversation_ = std::move(id);
   } else if (stage == "tts-end") {
     const auto output = api::memberValue(data, "tts_output");
@@ -416,8 +548,10 @@ void AssistSession::runEvent(const api::JsonReader& r, int64_t now) {
       ports_.stopSpeaker();
       early_ = playbackEnded_ = false;
     }
-    // An answer that began early plays on: it is the same one.
-    if (!early_ && !ports_.speak(answer)) {
+    // An early answer plays on, as it is the same one. A local command may get the tone instead of
+    // its answer, which plays when the tone cannot.
+    const bool toned = !early_ && confirmOnly_ && ports_.chime && ports_.chime();
+    if (!early_ && !toned && !ports_.speak(answer)) {
       fail(errors::playbackFailed, now);
       return;
     }

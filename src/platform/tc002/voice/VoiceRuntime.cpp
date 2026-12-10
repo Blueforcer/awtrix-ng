@@ -3,15 +3,57 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 #include "platform/posix/Files.h"
 #include "platform/posix/Time.h"
 #include "platform/tc002/voice/StreamClock.h"
+#include "platform/tc002/voice/WavWriter.h"
 #include "system/Log.h"
 
 namespace awtrix::tc002::voice {
+namespace {
+// A new tone gets a new name, so a clock writes it again after an update.
+constexpr const char* kToneFile = "/confirm-tone-1.wav";
+constexpr uint32_t kToneRate = 22050;
+constexpr double kPi = 3.14159265358979323846;
+}  // namespace
+std::string confirmToneWav() {
+  struct Note {
+    double start, seconds, hertz;
+  };
+  // Two notes a fourth apart, G5 then a longer C6: about a third of a second in all.
+  constexpr Note kNotes[] = {{0.0, 0.12, 784.0}, {0.11, 0.26, 1046.5}};
+  const auto total = static_cast<std::size_t>(0.37 * kToneRate);
+  std::vector<double> mix(total, 0.0);
+  for (const Note& note : kNotes) {
+    const auto first = static_cast<std::size_t>(note.start * kToneRate);
+    const auto count = static_cast<std::size_t>(note.seconds * kToneRate);
+    for (std::size_t i = 0; i < count && first + i < total; ++i) {
+      const double t = static_cast<double>(i) / kToneRate;
+      // Struck in 4 ms, fading with 90 ms, and let go over the last 20 ms without a click.
+      const double envelope =
+          std::min(1.0, t / 0.004) * std::min(1.0, (note.seconds - t) / 0.02) * std::exp(-t / 0.09);
+      const double phase = 2 * kPi * note.hertz * t;
+      mix[first + i] += envelope * (std::sin(phase) + 0.25 * std::sin(2 * phase) + 0.08 * std::sin(3 * phase));
+    }
+  }
+  std::string wav = wavHeader(static_cast<uint32_t>(total), kToneRate);
+  wav.reserve(wav.size() + total * 2);
+  for (double value : mix) {
+    // About 10 dB below full scale at its loudest.
+    const auto sample = static_cast<int16_t>(std::lround(std::clamp(value * 0.25, -1.0, 1.0) * 32767));
+    const auto bits = static_cast<uint16_t>(sample);
+    wav.push_back(static_cast<char>(bits & 255));
+    wav.push_back(static_cast<char>(bits >> 8));
+  }
+  return wav;
+}
 VoiceRuntime::VoiceRuntime(std::string directory, VoiceSpeaker& speaker, MicrophonePort microphone,
                            std::function<void(MicrophoneMark)> startFrom)
-    : config_(std::move(directory)),
+    : config_(directory),
       speaker_(speaker),
       startFrom_(std::move(startFrom)),
       download_("/tmp", "awtrix-voice", {2 * 1024 * 1024, 15000, false, nullptr}),
@@ -21,8 +63,10 @@ VoiceRuntime::VoiceRuntime(std::string directory, VoiceSpeaker& speaker, Microph
                 [this] { socket_.cancel(); },
                 std::move(microphone),
                 [this](const AssistSession::Answer& answer) { return speak(answer); },
-                [this] { stopSpeaker(); }}) {
+                [this] { stopSpeaker(); },
+                [this] { return chime(); }}) {
   loaded_ = config_.load();
+  tonePath_ = std::move(directory) + kToneFile;
 }
 VoiceRuntime::~VoiceRuntime() { cancel(); }
 void VoiceRuntime::receive(const StreamEvent& event, int64_t now) {
@@ -75,6 +119,25 @@ bool VoiceRuntime::speak(const AssistSession::Answer& answer) {
     return false;
   }
   playing_ = loading_;
+  return true;
+}
+// The tone plays like an answer and ends the request the same way. Its file stays for the next time;
+// a file gone or cut short is written again.
+bool VoiceRuntime::chime() {
+  const std::string wav = confirmToneWav();
+  struct stat file {};
+  const bool written = ::stat(tonePath_.c_str(), &file) == 0 && S_ISREG(file.st_mode) &&
+                       static_cast<std::size_t>(file.st_size) == wav.size();
+  if (!written && !posix::replaceText(tonePath_, wav)) {
+    logf("voice: the confirmation tone could not be written, the answer plays");
+    return false;
+  }
+  playing_ = speaker_.play(tonePath_);
+  loading_ = false;
+  if (!playing_) return false;
+  answerAskedAt_ = posix::monotonicMs();
+  answerEarly_ = false;
+  logf("voice: a tone confirms the command");
   return true;
 }
 void VoiceRuntime::cancel() {

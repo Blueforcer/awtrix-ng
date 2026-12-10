@@ -1,6 +1,7 @@
 #pragma once
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "platform/tc002/contract/MicrophoneClient.h"
 #include "platform/tc002/voice/VoiceConfig.h"
@@ -38,6 +39,9 @@ class AssistSession {
     // tts-end.
     std::function<bool(const Answer&)> speak;
     std::function<void()> stopSpeaker;
+    // Plays the tone that confirms a command, in place of Home Assistant's answer; false when it
+    // cannot, and the answer plays. Without it the answer always plays.
+    std::function<bool()> chime{};
   };
   explicit AssistSession(Ports ports) : ports_(std::move(ports)), microphone_(std::move(ports_.microphone)) {}
   void connecting(const Config& config, int64_t now);
@@ -73,6 +77,12 @@ class AssistSession {
   const std::string& error() const { return error_; }
   const std::string& lastError() const { return lastError_; }
   const std::string& pipelines() const { return pipelines_; }
+  // Home Assistant's areas as a JSON array of {"id","name"}: asked for when the clock connects with
+  // the tone for chosen areas, "[]" before.
+  const std::string& areas() const { return areas_; }
+  // Home Assistant's error code when it would not say what lies in the chosen areas, or would not
+  // list the areas; "" when it did.
+  const std::string& areasError() const { return areasError_; }
   static const char* name(State state);
 
  private:
@@ -91,6 +101,10 @@ class AssistSession {
   void finish(int64_t now);
   bool authenticate(const std::string& type, int64_t now);
   void pipelinesListed(const api::JsonReader& reader, int64_t now);
+  void areasListed(const api::JsonReader& reader);
+  void lookUpAreas();
+  void areasLookedUp(const api::JsonReader& reader);
+  bool confirmsOnly(bool local, const api::JsonReader& output) const;
   void runEvent(const api::JsonReader& reader, int64_t now);
   void becomeReady();
   void drop();
@@ -112,6 +126,14 @@ class AssistSession {
   Answer streamed_;
   // The answer began to play before tts-end.
   bool early_ = false;
+  // For the tone in chosen areas: the pending requests (0: none), Home Assistant's areas for the
+  // settings page, and the sorted entities in the chosen areas from the last look-up.
+  int areasList_ = 0, lookup_ = 0;
+  std::string areas_ = "[]", areasError_;
+  std::vector<std::string> areaEntities_;
+  bool areaEntitiesKnown_ = false;
+  // Home Assistant's answer only confirms a command, so the tone may play instead.
+  bool confirmOnly_ = false;
   int64_t questionEnded_ = -1;
   bool continues_ = false, followUp_ = false, spoke_ = false;
   int followUps_ = 0;

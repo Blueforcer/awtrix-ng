@@ -1176,6 +1176,10 @@ const STR={
   vcCut:'Cutoff',vcCutH:'Lower hears you from further away but starts by mistake more often.',
   vcStop:'Stop the answer with the wake word',vcStopH:'Say the wake word while it thinks or speaks, then ask something new. Switch it off if answers break off by themselves.',
   vcEarly:'Play the answer while it loads',vcEarlyH:'Speaks as soon as the start of the answer is there. Switch it off if the answer stutters.',
+  vcConfirm:'Confirm commands',vcConfirmH:'What you hear when Home Assistant switches something itself. Questions, answers from an AI agent and errors are always spoken.',
+  vcConfirmspeech:'Spoken answer',vcConfirmtone:'Tone',vcConfirmareas:'Tone in chosen areas',
+  vcAreas:'Areas',vcAreasH:'A tone confirms what is switched in these areas. Anything else is spoken.',
+  vcAreasWait:'Waiting for the areas from Home Assistant…',vcAreasBad:'Home Assistant answered "{s}", so every answer is spoken. The token needs to read areas and devices.',
   vcHaBox:'Home Assistant settings',vcUrl:'Address',
   vcToken:'Token',vcTokenH:'Create one in Home Assistant: your profile › Security.',vcTokenAgain:'Paste it again for this address',vcConnect:'Connect',
   vcPipe:'HA assistant',vcPipeH:'Which voice assistant of Home Assistant answers.',vcPipeDef:'Default',
@@ -1195,7 +1199,7 @@ const STR={
   vceappMissing:'App not available',vcxappMissing:'Install it or pick another assistant.',
   vceappOff:'App switched off',vcxappOff:'Switch it on in the Apps tab.',
   vceappBroken:'App has an error',vcxappBroken:'Open it in the Scripts tab.',
-  vcfurl:'Check the address',vcftoken:'Paste the token again',vcfpipeline:'Pick another one',vcfdevice:'Not a device link',vcfassistant:'Not a valid app name',vcfwakeCutoff:'Enter 0.30 to 0.99',
+  vcfurl:'Check the address',vcftoken:'Paste the token again',vcfpipeline:'Pick another one',vcfdevice:'Not a device link',vcfassistant:'Not a valid app name',vcfwakeCutoff:'Enter 0.30 to 0.99',vcfconfirm:'Pick another one',vcfconfirmAreas:'Choose fewer areas',
   ipOn:'iPhone link',ipOnH:'Then pair the clock on the iPhone under Settings › Bluetooth.',ipWait:'Waiting for iPhone',
   ipForget:'Forget iPhone',ipForgot:'Also forget the clock on the iPhone.',
   acTitle:'Help AWTRIX',
@@ -4534,6 +4538,36 @@ function voiceSection(page){
   const stopRow=actionRow(t('vcStop'),t('vcStopH'),[stop.node]);
   const early=mkSwitch(true,()=>store({earlyAnswer:early.input.checked}));
   const earlyRow=actionRow(t('vcEarly'),t('vcEarlyH'),[early.node]);
+  const CONFIRM=['speech','tone','areas'];
+  const confirm=el('select',{'aria-label':t('vcConfirm')},CONFIRM.map(v=>el('option',{value:v},t('vcConfirm'+v))));
+  confirm.addEventListener('change',()=>store({confirm:confirm.value}));
+  const confirmRow=actionRow(t('vcConfirm'),t('vcConfirmH'),[confirm]);
+  const areaBoxes=el('div',{class:'days'}),areaHint=el('span',null,t('vcAreasH'));
+  const areasRow=actionRow(t('vcAreas'),areaHint,[areaBoxes]);
+  const areaInputs=new Map();
+  let areaSig='';
+  // The areas Home Assistant lists, then any chosen one it no longer lists, so it can be unticked.
+  function paintAreas(d){
+    const chosen=Array.isArray(d.config.confirmAreas)?d.config.confirmAreas:[];
+    const listed=(Array.isArray(d.areas)?d.areas:[]).filter(a=>a&&typeof a.id==='string'&&a.id);
+    const known=new Set(listed.map(a=>a.id));
+    const areas=[...listed.map(a=>[a.id,a.name||a.id]),...chosen.filter(id=>!known.has(id)).map(id=>[id,id])];
+    const sig=JSON.stringify(areas);
+    if(sig!==areaSig){
+      areaSig=sig;
+      areaInputs.clear();
+      areaBoxes.replaceChildren(...areas.map(([id,name])=>{
+        const box=el('input',{type:'checkbox'});
+        box.addEventListener('change',()=>store({confirmAreas:[...areaInputs].filter(([,b])=>b.checked).map(([a])=>a)}));
+        areaInputs.set(id,box);
+        return el('label',{class:'daybox'},box,el('span',null,name));
+      }));
+    }
+    for(const[id,box]of areaInputs)box.checked=chosen.includes(id);
+    const bad=typeof d.areasError==='string'?d.areasError:'';
+    areaHint.replaceChildren(bad?t('vcAreasBad').replace('{s}',bad):listed.length?t('vcAreasH'):t('vcAreasWait'));
+    warn(areaHint,!!bad);
+  }
   const url=el('input',{type:'text',inputmode:'url',autocomplete:'off',spellcheck:'false',placeholder:'http://homeassistant.local:8123','aria-label':t('vcUrl')});
   const token=el('input',{type:'password',autocomplete:'new-password',spellcheck:'false','aria-label':t('vcToken')});
   const clear=armable(el('button',null,t('seRemove')),()=>store({clearToken:true}));
@@ -4615,6 +4649,10 @@ function voiceSection(page){
     show([stopRow],ha&&hears&&c.wakeWord);
     early.input.checked=c.earlyAnswer!==false;
     show([earlyRow],ha&&setUp);
+    confirm.value=CONFIRM.includes(c.confirm)?c.confirm:'speech';
+    show([confirmRow],ha&&setUp);
+    paintAreas(d);
+    show([areasRow],ha&&setUp&&confirm.value==='areas');
     show([box],ha);
     const want=ha&&(!setUp||(!linked&&!!d.error))?true:linked?false:opened;
     if(want!==opened&&!box.contains(document.activeElement?.closest('input'))){opened=want;box.open=want;}
@@ -4654,7 +4692,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,confirmRow,areasRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

@@ -124,6 +124,36 @@ function voiceSection(page){
   const stopRow=actionRow(t('vcStop'),t('vcStopH'),[stop.node]);
   const early=mkSwitch(true,()=>store({earlyAnswer:early.input.checked}));
   const earlyRow=actionRow(t('vcEarly'),t('vcEarlyH'),[early.node]);
+  const CONFIRM=['speech','tone','areas'];
+  const confirm=el('select',{'aria-label':t('vcConfirm')},CONFIRM.map(v=>el('option',{value:v},t('vcConfirm'+v))));
+  confirm.addEventListener('change',()=>store({confirm:confirm.value}));
+  const confirmRow=actionRow(t('vcConfirm'),t('vcConfirmH'),[confirm]);
+  const areaBoxes=el('div',{class:'days'}),areaHint=el('span',null,t('vcAreasH'));
+  const areasRow=actionRow(t('vcAreas'),areaHint,[areaBoxes]);
+  const areaInputs=new Map();
+  let areaSig='';
+  // The areas Home Assistant lists, then any chosen one it no longer lists, so it can be unticked.
+  function paintAreas(d){
+    const chosen=Array.isArray(d.config.confirmAreas)?d.config.confirmAreas:[];
+    const listed=(Array.isArray(d.areas)?d.areas:[]).filter(a=>a&&typeof a.id==='string'&&a.id);
+    const known=new Set(listed.map(a=>a.id));
+    const areas=[...listed.map(a=>[a.id,a.name||a.id]),...chosen.filter(id=>!known.has(id)).map(id=>[id,id])];
+    const sig=JSON.stringify(areas);
+    if(sig!==areaSig){
+      areaSig=sig;
+      areaInputs.clear();
+      areaBoxes.replaceChildren(...areas.map(([id,name])=>{
+        const box=el('input',{type:'checkbox'});
+        box.addEventListener('change',()=>store({confirmAreas:[...areaInputs].filter(([,b])=>b.checked).map(([a])=>a)}));
+        areaInputs.set(id,box);
+        return el('label',{class:'daybox'},box,el('span',null,name));
+      }));
+    }
+    for(const[id,box]of areaInputs)box.checked=chosen.includes(id);
+    const bad=typeof d.areasError==='string'?d.areasError:'';
+    areaHint.replaceChildren(bad?t('vcAreasBad').replace('{s}',bad):listed.length?t('vcAreasH'):t('vcAreasWait'));
+    warn(areaHint,!!bad);
+  }
   const url=el('input',{type:'text',inputmode:'url',autocomplete:'off',spellcheck:'false',placeholder:'http://homeassistant.local:8123','aria-label':t('vcUrl')});
   const token=el('input',{type:'password',autocomplete:'new-password',spellcheck:'false','aria-label':t('vcToken')});
   const clear=armable(el('button',null,t('seRemove')),()=>store({clearToken:true}));
@@ -205,6 +235,10 @@ function voiceSection(page){
     show([stopRow],ha&&hears&&c.wakeWord);
     early.input.checked=c.earlyAnswer!==false;
     show([earlyRow],ha&&setUp);
+    confirm.value=CONFIRM.includes(c.confirm)?c.confirm:'speech';
+    show([confirmRow],ha&&setUp);
+    paintAreas(d);
+    show([areasRow],ha&&setUp&&confirm.value==='areas');
     show([box],ha);
     const want=ha&&(!setUp||(!linked&&!!d.error))?true:linked?false:opened;
     if(want!==opened&&!box.contains(document.activeElement?.closest('input'))){opened=want;box.open=want;}
@@ -244,7 +278,7 @@ function voiceSection(page){
     store(body);
   });
   for(const field of[url,token])field.addEventListener('keydown',e=>{if(e.key==='Enter'&&!connect.disabled)connect.click();});
-  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,box];
+  const details=[stateRow,wakeRow,wordRow,sensRow,cutRow,stopRow,earlyRow,confirmRow,areasRow,box];
   show(details,false);
   page.section('voice',t('vcSection'),t('vcSectionH'),[actionRow(t('vcAssist'),t('vcAssistH'),[assist]),...details]);
   poller(load,2000);

@@ -67,6 +67,9 @@ class VoiceRuntime : public AssistantRouter::Voice {
   const AssistSession& session() const { return session_; }
   bool loaded() const { return loaded_; }
   bool updateConfig(std::string_view json, ConfigStore::Rejection& rejection);
+  // Plays the tone that confirms a command, in place of Home Assistant's answer; the session asks for
+  // it. false when the tone cannot play.
+  bool chime();
 
  private:
   void connectIfDue(const Config& config, int64_t now);
@@ -102,6 +105,10 @@ class VoiceRuntime : public AssistantRouter::Voice {
   int64_t answerAskedAt_ = -1;
   bool answerEarly_ = false;
   std::string playbackPath_;
+  // The confirmation tone, a WAV file in the private folder: written when it first plays and kept.
+  std::string tonePath_;
   posix::Hold voiceChannel_;
 };
+// The confirmation tone as a WAV file: two short notes, rising a fourth, each fading like a small bell.
+std::string confirmToneWav();
 }  // namespace awtrix::tc002::voice

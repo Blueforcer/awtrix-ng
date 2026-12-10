@@ -145,6 +145,30 @@ only once it can be heard. While it plays, the API's `state` is `speaking` and M
 before `tts-end` (`AssistSession::shownState`). Other formats and `earlyAnswer: false` load the whole
 file first.
 
+**Confirming with a tone.** `confirm` decides what confirms a command Home Assistant carried out
+itself: `speech` (the default) plays its answer, `tone` plays a short tone instead, and `areas` plays
+the tone only for commands in the chosen `confirmAreas`. At `intent-end`,
+`AssistSession::confirmsOnly` reads `processed_locally` and `intent_output.response`: the tone is due
+only when `processed_locally` is `true`, `response_type` is `action_done`, `data.failed` is an empty
+array, `data.success` names at least one target of type `entity`, each with an ID, and the
+conversation does not continue. `processed_locally` tells Home Assistant's own answer from the
+conversation agent's: when the agent switches something with Home Assistant's intent tools, Home
+Assistant passes the result of the agent's last action on in the agent's answer, `success` list
+included. Without `processed_locally` the answer is spoken. A query answer, an error, an answer that
+asks something back and every answer of the conversation agent are always spoken. With `areas`, every
+`entity` in `success` must lie in the chosen areas. After
+`auth/ok` the session sends `config/area_registry/list` and keeps the areas as `[{"id","name"}]` for
+the status (`areas`, up to 100); a failure leaves `[]` and names Home Assistant's error code in
+`areasError`. At each `begin` it sends `extract_from_target` with the chosen `area_id`s, before
+`assist_pipeline/run`, and keeps the sorted `referenced_entities`, which include the entities of the
+devices in those areas. Until one of those look-ups has answered on the connection, every answer is
+spoken, and a failed look-up keeps what an earlier one found. At `tts-end` the session asks the
+`chime` port first; `VoiceRuntime::chime` writes the tone once as `confirm-tone-1.wav` (two notes,
+G5 and C6, 0.37 s, 22050 Hz mono) into the voice folder and plays it like an answer, so the request
+ends the same way. If the tone cannot play, the answer does. An answer that already plays while it
+loads is not replaced. Home Assistant has already written the answer and started its speech by then,
+so the tone saves the time it takes to play, not that work.
+
 **Timing.** The microphone starts only after Home Assistant's `stt-start`, with a 5 s deadline for
 Home Assistant and 1.5 s for the stream's start. A short press while Home Assistant is preparing
 cancels at once; a late readiness cannot start a recording. The daemon's boot-relative
@@ -194,7 +218,7 @@ request keeps it. It goes with the next `begin`, after
 `AssistSession::kLastErrorMs` (five minutes) or with `cancel`. The web UI has a label and a fix for
 every code. `POST /api/v1/voice` saves the supplied
 fields (`assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`,
-`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`) and reconnects, unless only `wakeWord`,
+`wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `confirm`, `confirmAreas`) and reconnects, unless only `wakeWord`,
 `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts` or `earlyAnswer` changed: that leaves the
 connection and a running request alone.
 

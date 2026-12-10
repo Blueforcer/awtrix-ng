@@ -106,6 +106,19 @@ it can start before the agent has finished writing. If the answer stutters, swit
 **System → Voice assistant**: the clock then loads the whole answer before it speaks. This works for
 MP3 answers. Others always load in full first.
 
+**Confirm commands** decides what you hear when Home Assistant carries out a command itself, such as
+"turn off the kitchen light":
+
+- **Spoken answer** (the default): Home Assistant's answer, such as "Turned off the light".
+- **Tone**: a short rising tone instead of the answer.
+- **Tone in chosen areas**: the tone only when everything the command switched lies in the areas you
+  tick. Anything else is spoken. The clock lists Home Assistant's areas once it is connected.
+
+Questions, answers that ask something back, answers from an AI agent, commands that failed and errors
+are always spoken. Home Assistant still writes its answer, so the tone saves the time the answer takes
+to play, not the work Home Assistant does. If Home Assistant cannot list its areas or tell the clock
+what lies in them, the hint under the areas says so, and every answer is spoken.
+
 Home Assistant listens for about 15 seconds at most. To finish sooner, press the knob briefly. A
 short press before the house opens its mouth cancels the request. While Home Assistant works on the
 answer or speaks it, a short press stops it, and the clock does not listen again.

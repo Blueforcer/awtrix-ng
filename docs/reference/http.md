@@ -3393,6 +3393,8 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 | `config.wakeCutoff` | number or `null` | how sure the clock must be that it heard the wake word, `0.3` to `0.99`. It replaces `config.wakeSensitivity` while set. `null` when not set |
 | `config.wakeInterrupts` | boolean | with the wake word on, saying it while Home Assistant thinks or speaks stops the answer and starts a new request. `true` by default |
 | `config.earlyAnswer` | boolean | the clock plays an MP3 answer while it still loads it. `true` by default |
+| `config.confirm` | string | how the clock confirms a command Home Assistant carried out itself: `speech` (its spoken answer, the default), `tone` (a short tone instead) or `areas` (the tone only when everything the command switched lies in `config.confirmAreas`) |
+| `config.confirmAreas` | array | the Home Assistant area IDs for `areas`, each once. `[]` by default |
 | `config.url` | string | the Home Assistant address, `""` when none is set |
 | `config.pipeline` | string | the chosen Assist pipeline ID, `""` for Home Assistant's default |
 | `config.device` | string | the Home Assistant device ID whose area is the clock's room, `""` when none is set |
@@ -3406,6 +3408,8 @@ This route, `POST` below and [`POST /api/v1/voice/start`](#post-apiv1voicestart)
 | `wakeListening` | boolean | the clock listens for its wake word right now. `false` while the wake word is off, the assistant is off, Home Assistant is not connected, the app cannot answer or the wake word has lost the microphone. With `config.wakeInterrupts` off, also while Home Assistant handles a request |
 | `assistantApps` | array | the names of the installed apps that can be the assistant: scripts that name `voice` in their [`@needs`](../guides/scripting/sharing.md#what-your-script-asks-of-the-clock) and have an `on_assistant` method, but no modules and no headless scripts. Apps switched off on the **Apps** tab are listed too |
 | `pipelines` | array | the voice assistants of Home Assistant (its Assist pipelines) once connected. `[]` before |
+| `areas` | array | Home Assistant's areas as objects with `id` and `name`, up to 100, once the clock is connected with `config.confirm` set to `areas`. `[]` before. They stay while the clock connects again |
+| `areasError` | string | why Home Assistant did not list its areas or what lies in the chosen ones, as its error code such as `unauthorized` or `unknown_command`. Until that works, every answer is spoken. `""` when nothing failed on this connection |
 
 ```bash
 curl http://<awtrix-ip>/api/v1/voice
@@ -3416,8 +3420,8 @@ curl http://<awtrix-ip>/api/v1/voice
 Changes the voice assistant settings.
 
 **Request:** any of `assistant`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`,
-`earlyAnswer`, `url`, `pipeline`, `device`, `token`, or `"clearToken": true` to delete the token. Fields you
-leave out keep their value.
+`earlyAnswer`, `confirm`, `confirmAreas`, `url`, `pipeline`, `device`, `token`, or `"clearToken": true` to
+delete the token. Fields you leave out keep their value.
 
 * `assistant` is `off` (the default), `ha` or `app:<name>`. The name follows the rules for app names:
   1 to 32 letters, digits, `_` or `-`, and not `active`, `next`, `previous` or `order`. With an app, the
@@ -3443,6 +3447,15 @@ leave out keep their value.
 * `earlyAnswer` is `true` (the default) or `false`. With `true`, an MP3 answer starts once its beginning
   has arrived, and the rest loads while it plays. With `false`, the clock loads the whole answer first.
   A change counts from the next answer.
+* `confirm` is `speech` (the default), `tone` or `areas`. It decides what you hear when Home Assistant
+  carries out a command itself and does not ask anything back: with `speech` its spoken answer, with
+  `tone` a short tone instead, with `areas` the tone only when everything the command switched lies in
+  `confirmAreas`. Questions, answers from a conversation agent, commands that failed and errors are
+  always spoken. With `areas`, the clock asks Home Assistant for its areas when it connects and, at
+  the start of each request, what lies in the chosen ones. The clock connects again.
+* `confirmAreas` is an array of up to 32 Home Assistant area IDs, each 1 to 64 printable ASCII
+  characters without spaces, quotes or backslashes. An ID given twice counts once, and `[]` chooses
+  none. The clock connects again.
 * After you change the address, send the token again.
 
 This route accepts requests only from the device's own web UI: it needs the header
@@ -3457,7 +3470,7 @@ other web pages and scripts from changing these settings. The scripts on the clo
 | Status | Condition |
 |---|---|
 | 403 | `forbiddenOrigin`: not sent from the device's own web UI |
-| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts` or `earlyAnswer` |
+| 422 | `validationFailed`: `field` names the wrong value: `assistant`, `url`, `token`, `pipeline`, `device`, `enabled`, `wakeWord`, `wakeSensitivity`, `wakeCutoff`, `wakeInterrupts`, `earlyAnswer`, `confirm` or `confirmAreas` |
 | 500 | `internalError`: the settings could not be saved |
 
 ```bash

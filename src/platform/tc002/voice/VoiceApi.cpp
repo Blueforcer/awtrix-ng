@@ -49,6 +49,9 @@ std::string VoiceApi::status() const {
   writer.endArray()
       .key("pipelines")
       .raw(session.pipelines())
+      .key("areas")
+      .raw(session.areas())
+      .member("areasError", session.areasError())
       .endObject();
   return json;
 }

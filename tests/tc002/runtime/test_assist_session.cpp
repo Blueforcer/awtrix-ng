@@ -23,6 +23,11 @@ struct Rig {
   std::vector<AssistSession::Answer> spoken;
   bool takesEarly = true;
   int stops = 0;
+  // The tones the session played in place of an answer; with chimes off the tone cannot play.
+  int tones = 0;
+  bool chimes = true;
+  // What the clock connects with besides the address, the token, the pipeline and the device.
+  Config settings;
   AssistSession session{{[&](std::string s, bool b) {
                            sent.emplace_back(s, b);
                            return true;
@@ -38,15 +43,25 @@ struct Rig {
                            spoken.push_back(a);
                            return true;
                          },
-                         [&] { ++stops; }}};
-  explicit Rig(std::string device = "") {
+                         [&] { ++stops; },
+                         [&] {
+                           if (!chimes) return false;
+                           ++tones;
+                           return true;
+                         }}};
+  explicit Rig(std::string device = "", Config with = {}) : settings(std::move(with)) {
     connect(0, device);
     check(session.ready(), "pipeline validated");
     disconnected = false;
     stops = 0;
   }
   void connect(int64_t now, const std::string& device = "") {
-    session.connecting({false, "http://ha:8123", "secret", "", device}, now);
+    Config config = settings;
+    config.url = "http://ha:8123";
+    config.token = "secret";
+    config.pipeline.clear();
+    config.device = device;
+    session.connecting(config, now);
     answer(now);
   }
   void answer(int64_t now) {
@@ -807,6 +822,243 @@ void aStoppedAnswerResumesTheConversation() {
   }
 }
 
+// How a command is confirmed: Home Assistant's spoken answer unless chosen otherwise, kept across a
+// restart, and a reason to connect again.
+void confirmSetting() {
+  char folder[] = "/tmp/voice-confirm-XXXXXX";
+  check(::mkdtemp(folder) != nullptr, "a private folder");
+  {
+    ConfigStore store(folder);
+    ConfigStore::Rejection rejection;
+    check(store.load() && store.get().confirm == Confirm::Speech && store.get().confirmAreas.empty() &&
+              store.publicJson().find(R"("confirm":"speech","confirmAreas":[])") != std::string::npos,
+          "a fresh clock speaks Home Assistant's answer, and the settings say so: " + store.publicJson());
+    check(store.update(R"({"confirm":"areas","confirmAreas":["living_room","kitchen","living_room"]})", rejection) &&
+              store.get().confirm == Confirm::Areas &&
+              store.get().confirmAreas == std::vector<std::string>{"living_room", "kitchen"} &&
+              store.publicJson().find(R"("confirm":"areas","confirmAreas":["living_room","kitchen"])") != std::string::npos,
+          "areas are chosen in their order, each once: " + store.publicJson());
+    for (const char* bad : {R"({"confirm":"beep"})", R"({"confirm":1})", R"({"confirm":null})", R"({"confirm":""})"}) {
+      rejection = {};
+      check(!store.update(bad, rejection) && rejection.field == "confirm" && store.get().confirm == Confirm::Areas,
+            std::string("refused: ") + bad);
+    }
+    std::string many = R"({"confirmAreas":[)";
+    for (int i = 0; i <= 32; ++i) many += std::string(i ? ",\"a" : "\"a") + std::to_string(i) + "\"";
+    many += "]}";
+    for (const std::string& bad :
+         {std::string(R"({"confirmAreas":"kitchen"})"), std::string(R"({"confirmAreas":[1]})"),
+          std::string(R"({"confirmAreas":[""]})"), std::string(R"({"confirmAreas":["a b"]})"),
+          std::string(R"({"confirmAreas":["a\"b"]})"), std::string(R"({"confirmAreas":null})"),
+          "{\"confirmAreas\":[\"" + std::string(65, 'a') + "\"]}", many}) {
+      rejection = {};
+      check(!store.update(bad, rejection) && rejection.field == "confirmAreas" && store.get().confirmAreas.size() == 2,
+            "refused: " + bad);
+    }
+    check(store.update(R"({"wakeWord":true})", rejection) && store.get().confirmAreas.size() == 2,
+          "a request without them keeps them");
+    Config changed = store.get();
+    changed.confirm = Confirm::Tone;
+    check(!onlyWakeChanged(store.get(), changed), "the confirmation is a connection setting");
+    changed = store.get();
+    changed.confirmAreas.pop_back();
+    check(!onlyWakeChanged(store.get(), changed), "and so are the areas");
+  }
+  {
+    ConfigStore saved(folder);
+    ConfigStore::Rejection rejection;
+    check(saved.load() && saved.get().confirm == Confirm::Areas &&
+              saved.get().confirmAreas == std::vector<std::string>{"living_room", "kitchen"},
+          "the choice survives a restart");
+    check(saved.update(R"({"confirm":"tone","confirmAreas":[]})", rejection) && saved.get().confirm == Confirm::Tone &&
+              saved.get().confirmAreas.empty(),
+          "an empty list chooses no area");
+  }
+  ConfigStore again(folder);
+  check(again.load() && again.get().confirm == Confirm::Tone, "and the tone everywhere survives as well");
+  check(again.erase(), "erase");
+  ::rmdir(folder);
+}
+// Home Assistant's intent-end for a command it carried out itself: what it switched, what failed, and
+// what it would say.
+std::string done(const std::string& success, const std::string& failed = "[]", const std::string& said = "Done",
+                 const std::string& type = "action_done") {
+  return R"({"intent_output":{"conversation_id":"c1","response":{"speech":{"plain":{"speech":")" + said +
+         R"("}},"response_type":")" + type + R"(","data":{"targets":[],"success":)" + success + R"(,"failed":)" +
+         failed + R"(}},"continue_conversation":false},"processed_locally":true})";
+}
+const std::string kDiningTable = R"({"name":"Dining table","type":"entity","id":"light.dining_table"})",
+                  kHall = R"({"name":"Hall","type":"entity","id":"light.hall"})";
+// Plays run id up to its end with Home Assistant's intent-end; the answer, or the tone, then plays.
+void command(Rig& r, int id, int64_t at, const std::string& intent) {
+  r.session.text(runEvent(id, "run-start", R"({"runner_data":{"stt_binary_handler_id":7}})"), at);
+  r.session.text(runEvent(id, "stt-start"), at + 1);
+  r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Started, 0, 0, at + 2, false, {}, {}}, at + 2);
+  r.session.text(runEvent(id, "stt-vad-start"), at + 3);
+  r.session.endInput(at + 4);
+  r.session.receive({r.session.captureEpoch(), StreamEvent::Kind::Ended, 0, 0, at + 5, false, {}, {}}, at + 5);
+  r.session.text(runEvent(id, "stt-end", R"({"stt_output":{"text":"Dining table off"}})"), at + 6);
+  r.session.text(runEvent(id, "intent-end", intent), at + 7);
+  r.session.text(
+      runEvent(id, "tts-end", R"({"tts_output":{"url":"/api/tts_proxy/answer.mp3","mime_type":"audio/mpeg"}})"),
+      at + 8);
+  r.session.text(runEvent(id, "run-end"), at + 9);
+}
+void aToneConfirmsACommand() {
+  {
+    Rig r;
+    r.begin();
+    command(r, 2, 110, done("[" + kDiningTable + "]"));
+    check(r.spoken.size() == 1 && r.tones == 0, "by default Home Assistant's answer plays");
+  }
+  Config tone;
+  tone.confirm = Confirm::Tone;
+  {
+    Rig r("", tone);
+    check(r.sent.size() == 2, "with the tone everywhere the clock asks Home Assistant for no areas");
+    r.begin();
+    command(r, 2, 110, done("[" + kDiningTable + "," + kHall + "]"));
+    check(r.tones == 1 && r.spoken.empty() && r.session.state() == AssistSession::State::Speaking,
+          "a command Home Assistant carried out itself plays the tone instead of the answer");
+    r.session.playbackDone(true, 130);
+    check(r.session.ready() && r.session.error().empty() && r.session.lastError().empty(),
+          "and the tone ends the request as an answer does");
+    check(r.session.begin(200) && r.sent.back().first.find("conversation_id") == std::string::npos,
+          "the next request starts a new conversation");
+  }
+  struct Spoken {
+    std::string intent;
+    const char* why;
+  };
+  const Spoken spoken[] = {
+      {done("[" + kDiningTable + "]", "[" + kHall + "]"), "something failed"},
+      {done("[]"), "nothing was switched, as when a sentence trigger answers"},
+      {done(R"([{"name":"Living room","type":"area","id":"living_room"}])"), "only an area is named"},
+      {done(R"([{"name":"Dining table","type":"entity","id":""}])"), "an entity without an id"},
+      {done("[" + kDiningTable + "]", "[]", "Done. Anything else?"), "the answer asks something"},
+      {done("[" + kDiningTable + "]", "[]", "The light is on.", "query_answer"), "it answers a question"},
+      {R"({"intent_output":{"conversation_id":"c1","response":{"speech":{"plain":{"speech":"Okay."}},)"
+       R"("response_type":"action_done","data":{"targets":[],"success":[],"failed":[]}},)"
+       R"("continue_conversation":false},"processed_locally":false})",
+       "the conversation agent did it"},
+      // Seen on 2026-12-09: the agent switched a light through Home Assistant's tools, and Home
+      // Assistant passed the result of that last action on in the agent's answer.
+      {R"({"intent_output":{"conversation_id":"c1","response":{"speech":{"plain":{"speech":"The )"
+       R"(dining table is off. Good night!"}},"response_type":"action_done","data":{"targets":[],"success":[)" +
+           kDiningTable + R"(],"failed":[]}},"continue_conversation":false},"processed_locally":false})",
+       "the conversation agent switched something itself"},
+      {R"({"intent_output":{"conversation_id":"c1","response":{"speech":{"plain":{"speech":"Done"}},)"
+       R"("response_type":"action_done","data":{"targets":[],"success":[)" + kDiningTable + R"(],"failed":[]}},)"
+       R"("continue_conversation":false}})",
+       "Home Assistant does not say who answered"},
+      {R"({"intent_output":{"conversation_id":"c1","response":{"speech":{"plain":{"speech":"Sorry, I did not understand"}},)"
+       R"("response_type":"error","data":{"code":"no_intent_match"}},"continue_conversation":false},)"
+       R"("processed_locally":true})",
+       "Home Assistant did not understand"},
+      {R"({"intent_output":{"conversation_id":"c1","response":{"speech":{"plain":{"speech":"Done"}},)"
+       R"("response_type":"action_done","data":{"targets":[],"success":[)" + kDiningTable + R"(]}},)"
+       R"("continue_conversation":false},"processed_locally":true})",
+       "Home Assistant leaves out what failed"},
+  };
+  for (const Spoken& s : spoken) {
+    Rig r("", tone);
+    r.begin();
+    command(r, 2, 110, s.intent);
+    check(r.tones == 0 && r.spoken.size() == 1, std::string("the answer plays when ") + s.why);
+  }
+  {
+    Rig r("", tone);
+    r.chimes = false;
+    r.begin();
+    command(r, 2, 110, done("[" + kDiningTable + "]"));
+    check(r.tones == 0 && r.spoken.size() == 1 && r.session.state() == AssistSession::State::Speaking,
+          "when the tone cannot play, the answer does");
+  }
+  {
+    Rig r("", tone);
+    r.begin();
+    agentAnswerBegins(r, 2, 110);
+    r.session.text(runEvent(2, "intent-progress", kStreaming), 200);
+    check(r.spoken.size() == 1 && r.spoken[0].early, "an answer that plays while it loads");
+    r.session.text(runEvent(2, "intent-end", done("[" + kDiningTable + "]")), 300);
+    r.session.text(runEvent(2, "tts-end", kSameAnswer), 301);
+    check(r.tones == 0 && r.spoken.size() == 1 && r.stops == 0 && r.session.state() == AssistSession::State::Speaking,
+          "plays on: the tone does not replace it");
+  }
+}
+void aToneInChosenAreas() {
+  Config chosen;
+  chosen.confirm = Confirm::Areas;
+  chosen.confirmAreas = {"living_room", "kitchen"};
+  {
+    Rig r("", chosen);
+    check(r.sent.size() == 3 && r.sent.back().first == R"({"id":2,"type":"config/area_registry/list"})",
+          "with chosen areas the clock asks Home Assistant for its areas: " + r.sent.back().first);
+    check(r.session.ready() && r.session.areas() == "[]", "and answers before they come");
+    r.session.text(
+        R"({"id":2,"type":"result","success":true,"result":[{"area_id":"kitchen","name":"Kitchen","icon":null,)"
+        R"("aliases":["Cooking"]},{"area_id":"living_room","name":"Living room"},{"area_id":"","name":"Empty"},)"
+        R"({"area_id":"hall"}]})",
+        5);
+    check(r.session.areas() ==
+              R"([{"id":"kitchen","name":"Kitchen"},{"id":"living_room","name":"Living room"},{"id":"hall","name":"hall"}])",
+          "the areas for the settings page, by id and name: " + r.session.areas());
+    r.begin();
+    check(r.sent.size() == 5 &&
+              r.sent[3].first == R"({"id":3,"type":"extract_from_target","target":{"area_id":["living_room","kitchen"]}})" &&
+              r.sent[4].first.find(R"("id":4)") != std::string::npos,
+          "each request first looks up what lies in the chosen areas: " + r.sent[3].first);
+    command(r, 4, 110, done("[" + kDiningTable + "]"));
+    check(r.tones == 0 && r.spoken.size() == 1, "before the look-up answers, the answer plays");
+    r.session.playbackDone(true, 120);
+    r.session.text(R"({"id":3,"type":"result","success":true,"result":{"referenced_entities":["media_player.kitchen",)"
+                   R"("light.dining_table",7],"referenced_devices":["d1"],"referenced_areas":["living_room","kitchen"],)"
+                   R"("missing_areas":[]}})",
+                   125);
+    check(r.session.ready() && r.session.areasError().empty(), "a late look-up changes nothing else");
+    check(r.session.begin(200), "the next request");
+    command(r, 6, 210, done("[" + kDiningTable + "]"));
+    check(r.tones == 1 && r.spoken.size() == 1, "a light in a chosen area plays the tone");
+    r.session.playbackDone(true, 230);
+    check(r.session.begin(300), "another request");
+    command(r, 8, 310, done("[" + kHall + "]"));
+    check(r.tones == 1 && r.spoken.size() == 2, "a light elsewhere is spoken");
+    r.session.playbackDone(true, 330);
+    check(r.session.begin(400), "one more");
+    command(r, 10, 410, done("[" + kDiningTable + "," + kHall + "]"));
+    check(r.tones == 1 && r.spoken.size() == 3, "and so is a command that also switched something elsewhere");
+    r.session.playbackDone(true, 430);
+    check(r.session.begin(500), "and one more");
+    r.session.text(R"({"id":11,"type":"result","success":false,"error":{"code":"unauthorized","message":"No"}})", 505);
+    check(r.session.areasError() == "unauthorized", "a refused look-up is named for the settings page");
+    command(r, 12, 510, done("[" + kDiningTable + "]"));
+    check(r.tones == 2, "and what an earlier look-up on this connection found still counts");
+    r.session.playbackDone(true, 530);
+    r.connect(600);
+    check(r.session.ready() && r.session.areasError().empty() && r.session.areas().find("kitchen") != std::string::npos,
+          "connected again, the areas listed before stay until Home Assistant lists them again");
+    check(r.session.begin(700), "a request on the new connection");
+    r.session.text(R"({"id":3,"type":"result","success":false,"error":{"code":"unknown_command","message":"?"}})", 705);
+    command(r, 4, 710, done("[" + kDiningTable + "]"));
+    check(r.tones == 2 && r.spoken.size() == 4 && r.session.areasError() == "unknown_command",
+          "without a look-up on this connection the answer plays");
+    r.session.playbackDone(true, 730);
+    r.session.text(R"({"id":2,"type":"result","success":false,"error":{"code":"unauthorized","message":"No"}})", 740);
+    check(r.session.areas() == "[]" && r.session.areasError() == "unauthorized",
+          "areas Home Assistant would not list are none");
+  }
+  {
+    Config none = chosen;
+    none.confirmAreas.clear();
+    Rig r("", none);
+    r.begin();
+    check(r.sent.back().first.find("extract_from_target") == std::string::npos &&
+              r.sent.back().first.find(R"("id":3)") != std::string::npos,
+          "with no area chosen nothing is looked up");
+    command(r, 3, 110, done("[" + kDiningTable + "]"));
+    check(r.tones == 0 && r.spoken.size() == 1, "and every answer plays");
+  }
+}
 int main() {
   {
     int64_t local = 0;
@@ -896,7 +1148,8 @@ int main() {
     }
     for (auto change : {+[](Config& c) { c.assistant = "off"; }, +[](Config& c) { c.url += "x"; },
                         +[](Config& c) { c.token += "x"; }, +[](Config& c) { c.pipeline += "x"; },
-                        +[](Config& c) { c.device += "x"; }}) {
+                        +[](Config& c) { c.device += "x"; }, +[](Config& c) { c.confirm = Confirm::Tone; },
+                        +[](Config& c) { c.confirmAreas.push_back("kitchen"); }}) {
       Config changed = other;
       change(changed);
       check(!onlyWakeChanged(store.get(), changed), "every other setting is one");
@@ -914,6 +1167,9 @@ int main() {
   wakeCutoffSetting();
   earlyAnswerSetting();
   wakeInterruptsSetting();
+  confirmSetting();
+  aToneConfirmsACommand();
+  aToneInChosenAreas();
   savedFilesKeepTheirMeaning();
   enabledFollowsTheAssistant();
   aBlockingReasonOutlivesTheRetry();
