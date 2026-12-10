@@ -45,11 +45,24 @@ WakeListener::~WakeListener() {
 
 void WakeListener::cancel() { microphone_.cancel(); }
 
+void WakeListener::useModel(std::string modelPath) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  nextModel_ = std::move(modelPath);
+}
+
 std::optional<WakeHeard> WakeListener::tick(int64_t now, Listen listen) {
   std::vector<WakeHeard> heard;
+  std::optional<std::string> next;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     heard.swap(heard_);
+    next.swap(nextModel_);
+  }
+  if (next) {
+    modelPath_ = std::move(*next);
+    switching_ = true;
+    retryAt_ = 0;
+    failures_ = 0;
   }
   muted_ = listen != Listen::On;
   const bool wanted = listen != Listen::Off;
@@ -59,7 +72,10 @@ std::optional<WakeHeard> WakeListener::tick(int64_t now, Listen listen) {
   }
   wanted_ = wanted;
   if (wanted) wantedAt_ = now;
-  if (microphone_.phase() == MicrophoneClient::Phase::Idle) {
+  if (switching_) {
+    switchModel(now);
+    heard.clear();
+  } else if (microphone_.phase() == MicrophoneClient::Phase::Idle) {
     if (listen == Listen::Off) {
       if (now - wantedAt_ >= kModelOffMs) unloadDetector();
     } else if (now >= retryAt_ && loadDetector(now)) {
@@ -89,11 +105,22 @@ bool WakeListener::loadDetector(int64_t now) {
   return true;
 }
 
-void WakeListener::unloadDetector() {
+bool WakeListener::unloadDetector() {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (draining_ || !blocks_.empty()) return;
+  if (draining_ || !blocks_.empty()) return false;
   detector_.reset();
   spareSamples_.clear();
+  return true;
+}
+
+// The old model hears until its stream has stopped and the worker is done with its last blocks;
+// then it goes, with whatever it heard, and the next stream starts with the new one.
+void WakeListener::switchModel(int64_t now) {
+  if (microphone_.phase() != MicrophoneClient::Phase::Idle) return microphone_.stop(now);
+  if (!unloadDetector()) return;
+  std::lock_guard<std::mutex> lock(mutex_);
+  heard_.clear();
+  switching_ = false;
 }
 
 void WakeListener::receive(const StreamEvent& event, int64_t now) {

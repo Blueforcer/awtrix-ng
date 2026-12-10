@@ -133,6 +133,14 @@ void LinuxRuntime::tickNetwork(int64_t now) {
   extensions_.phones.poll();
   if (!mqttAllowed_) return;
   mqtt_.tick();
+  if (voice_->available()) {
+    const tc002::voice::VoiceRuntime& voice = *voice_->runtime();
+    const char* state = tc002::voice::assistState(voice.starting(), voice.session().shownState(), voice.busy());
+    if (voiceState_.due(state, mqtt_.online())) mqtt_.publish(tc002::voice::kStateTopic, state, true);
+    const tc002::voice::AssistSession::Exchange& exchange = voice.session().exchange();
+    if (voiceExchange_.due(exchange.count, voice.config().get().reportExchanges, mqtt_.online()))
+      mqtt_.publish(tc002::voice::kExchangeTopic, tc002::voice::exchangeJson(exchange), false);
+  }
   if (o_.physicalInput) {
     const auto& rt = engine().state().runtime();
     knobEvents_.tick(rt.mqtt, rt.knob, rt.knobTurns,

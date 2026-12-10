@@ -10,10 +10,27 @@ const PIPES = [
 ];
 const HA = { url: 'http://ha.local:8123', tokenSet: true };
 
+// The wake word route as the clock answers it: the release's word or one upload, and why an upload is not used.
+function wordRoute(window, vc, log, method, o) {
+  const form = o.body instanceof window.FormData ? [...o.body.keys()] : null;
+  log.push({ method, word: true, form, headers: o.headers || {} });
+  const word = vc.word || (vc.word = { error: '' });
+  if (method === 'POST') {
+    if (vc.rejectWord) return new Response(JSON.stringify({ error: { code: 'validationFailed', message: vc.rejectWord } }), { status: 400 });
+    Object.assign(vc, { wakeWordName: 'Hey Mycroft', wakeWordUploaded: true });
+    word.error = '';
+  } else if (method === 'DELETE') {
+    Object.assign(vc, { wakeWordName: 'Hey Awtrix', wakeWordUploaded: false });
+    word.error = '';
+  }
+  return new Response(JSON.stringify({ name: vc.wakeWordName, uploaded: vc.wakeWordUploaded, bytes: 47336, maxBytes: 524288, error: word.error }));
+}
+
 function voiceMock(window, vc) {
   const device = window.fetch, log = [];
   window.fetch = async (url, o = {}) => {
     const p = String(url), method = (o.method || 'GET').toUpperCase();
+    if (p === '/api/v1/voice/wake-word') return wordRoute(window, vc, log, method, o);
     if (p !== '/api/v1/voice') return device(url, o);
     if (method === 'GET') { log.push({ method }); return new Response(JSON.stringify(vc)); }
     const body = JSON.parse(o.body);
@@ -22,15 +39,15 @@ function voiceMock(window, vc) {
     if (body.clearToken) next.tokenSet = false;
     if (body.token) next.tokenSet = true;
     if (vc.reject) return new Response(JSON.stringify({ error: { code: 'validationFailed', field: vc.reject, message: 'invalid value' } }), { status: 422 });
-    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
+    for (const k of ['wakeWord', 'wakeSensitivity', 'wakeCutoff', 'wakeInterrupts', 'earlyAnswer', 'reportExchanges', 'listenAfterAgent', 'confirm', 'confirmAreas', 'url', 'pipeline', 'device', 'tokenSet', 'assistant']) vc.config[k] = next[k];
     return new Response('{"ok":true}');
   };
   return log;
 }
 
 function state(overrides = {}) {
-  return { state: 'offline', error: '', lastError: '', pipelines: [], wakeWordAvailable: true, wakeListening: false, assistantApps: [], ...overrides,
-    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
+  return { state: 'offline', error: '', lastError: '', pipelines: [], areas: [], areasError: '', wakeWordAvailable: true, wakeListening: false, assistantApps: [], ...overrides,
+    config: { wakeWord: false, wakeSensitivity: 'normal', wakeCutoff: null, wakeInterrupts: true, earlyAnswer: true, reportExchanges: false, listenAfterAgent: false, confirm: 'speech', confirmAreas: [], url: '', pipeline: '', device: '', tokenSet: false, assistant: 'ha', ...overrides.config } };
 }
 
 const ready = (overrides = {}) => state({ state: 'ready', pipelines: PIPES, ...overrides, config: { ...HA, ...overrides.config } });
@@ -50,14 +67,29 @@ async function open(voice, vc) {
   };
   const status = sec && sec.querySelector('.badge');
   const wake = sec && sec.querySelector('input[type=checkbox]');
+  const early = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcEarly')))?.querySelector('input[type=checkbox]');
+  const stop = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcStop')))?.querySelector('input[type=checkbox]');
+  const report = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcReport')))?.querySelector('input[type=checkbox]');
+  const listen = sec && [...sec.querySelectorAll('.frow')].find(r => r.textContent.includes(tr('vcListen')))?.querySelector('input[type=checkbox]');
+  const confirmSel = sec && sec.querySelector('select[aria-label="' + tr('vcConfirm') + '"]');
+  const areasRow = sec && [...sec.querySelectorAll('.frow')].find(r => r.querySelector('.days'));
+  const wordIn = sec && sec.querySelector('input[type=file]'), wordRow = wordIn && wordIn.closest('.frow');
   return { window, log, vc, sec, tr, shown, status,
-    posts: () => log.filter(l => l.method === 'POST'),
+    posts: () => log.filter(l => l.method === 'POST' && !l.word),
     toast: () => [...window.document.querySelectorAll('.toast')].pop()?.textContent || '',
     hint: status && status.closest('.frow').querySelector('.help'),
     url: sec && sec.querySelector('input[inputmode=url]'), token: sec && sec.querySelector('input[type=password]'),
     dev: sec && sec.querySelector('input[placeholder="' + tr('vcDevP') + '"]'),
     wake, wakeHint: wake && wake.closest('.frow').querySelector('.help'),
-    assist: selects[0], sens: selects[1], pipe: selects[2], cut: sec && sec.querySelector('input[type=number]'),
+    early, earlyHint: early && early.closest('.frow').querySelector('.help'),
+    stop, stopHint: stop && stop.closest('.frow').querySelector('.help'),
+    report, reportHint: report && report.closest('.frow').querySelector('.help'),
+    listen, listenHint: listen && listen.closest('.frow').querySelector('.help'),
+    confirm: confirmSel, areasRow, areasHint: areasRow && areasRow.querySelector('.help'),
+    areaBoxes: () => [...(areasRow ? areasRow.querySelectorAll('label.daybox') : [])].map(l => ({ name: l.textContent, box: l.querySelector('input') })),
+    wordIn, word: wordRow && wordRow.querySelector('.badge'), wordHint: wordRow && wordRow.querySelector('.help'),
+    wordBack: wordRow && [...wordRow.querySelectorAll('button')].find(b => b.textContent === tr('svBuiltin')),
+    assist: selects[0], sens: selects[1], pipe: sec && sec.querySelector('select[aria-label="' + tr('vcPipe') + '"]'), cut: sec && sec.querySelector('input[type=number]'),
     box: sec && sec.querySelector('details'),
     connect: buttons.find(b => b.textContent === tr('vcConnect')),
     clear: buttons.find(b => b.textContent === tr('seRemove')) };
@@ -89,6 +121,14 @@ async function commit(c, input, value) {
   await flush(80);
 }
 
+const wakeHelp = (c, word = 'Hey AWTRIX') => c.tr('vcWakeH').replace('{w}', word);
+
+function choose(c, names) {
+  const files = names.map(name => new c.window.File([new Uint8Array([1, 2, 3])], name));
+  Object.defineProperty(c.wordIn, 'files', { configurable: true, value: files });
+  c.wordIn.dispatchEvent(new c.window.Event('change'));
+}
+
 async function toggle(c, value) {
   c.wake.checked = value;
   c.wake.dispatchEvent(new c.window.Event('change'));
@@ -114,7 +154,7 @@ async function homeAssistantFromScratch() {
     assert.equal(c.status.textContent, c.tr('vcUnset'), 'a new setup says so, not that a connection failed');
     assert.equal(c.hint.textContent, c.tr('vcUnsetH'), 'and what comes next');
     assert.equal(c.box.open, true, 'the fields are open');
-    for (const node of [c.pipe, c.dev, c.clear, c.wake, c.sens]) assert.equal(c.shown(node), false, 'and nothing else asks for attention');
+    for (const node of [c.pipe, c.dev, c.clear, c.wake, c.sens, c.stop]) assert.equal(c.shown(node), false, 'and nothing else asks for attention');
     assert.equal(c.connect.disabled, true, 'nothing to connect with yet');
 
     await type(c, c.url, 'http://ha.local:8123');
@@ -246,13 +286,13 @@ async function states() {
 async function wakeWord() {
   await card(ready({ wakeListening: true }), async c => {
     assert.equal(c.wake.checked, false, 'the wake word starts off');
-    assert.equal(c.wakeHint.textContent, c.tr('vcWakeH'), 'it keeps its microphone help');
+    assert.equal(c.wakeHint.textContent, wakeHelp(c), 'it keeps its microphone help');
     assert.equal(c.shown(c.sens), false, 'no sensitivity while it is off');
     await toggle(c, true);
     assert.deepEqual(c.posts().map(p => p.body), [{ wakeWord: true }], 'the switch saves at once and only itself');
     assert.equal(c.wake.checked, true, 'the switch shows what the device has');
     assert.equal(c.shown(c.sens), true, 'on, the sensitivity shows');
-    assert.equal(c.wakeHint.textContent, c.tr('vcWakeH'), 'a clock that listens needs no note');
+    assert.equal(c.wakeHint.textContent, wakeHelp(c), 'a clock that listens needs no note');
   });
 
   await card(ready({ wakeListening: true, config: { wakeWord: true, wakeSensitivity: 'high' } }), async c => {
@@ -277,7 +317,7 @@ async function wakeWord() {
   });
 
   await card(ready({ state: 'speaking', config: { wakeWord: true } }), async c => {
-    assert.equal(c.wakeHint.textContent, c.tr('vcWakeH'), 'a request running is no reason for a note');
+    assert.equal(c.wakeHint.textContent, wakeHelp(c), 'a request running is no reason for a note');
     assert.equal(c.wakeHint.classList.contains('warn'), false);
   });
 
@@ -287,6 +327,287 @@ async function wakeWord() {
 
   await card(ready({ wakeWordAvailable: false, config: { wakeWord: true } }), async c => {
     for (const node of [c.wake, c.sens]) assert.equal(c.shown(node), false, 'without a wake word on the clock the rows are hidden');
+  });
+}
+
+// Whether the answer plays while it loads: on by default, one switch that saves at once, only where
+// Home Assistant answers.
+async function earlyAnswer() {
+  await card(ready(), async c => {
+    assert.ok(c.early, 'the switch is there');
+    assert.notEqual(c.tr('vcEarly'), 'vcEarly', 'it has a name');
+    assert.equal(c.earlyHint.textContent, c.tr('vcEarlyH'), 'and says when to switch it off');
+    assert.equal(c.shown(c.early), true, 'with Home Assistant set up');
+    assert.equal(c.early.checked, true, 'on by default');
+    c.early.checked = false;
+    c.early.dispatchEvent(new c.window.Event('change'));
+    await flush(80);
+    assert.deepEqual(c.posts().map(p => p.body), [{ earlyAnswer: false }], 'the switch saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.early.checked, false, 'and shows what the device has');
+    assert.equal(c.wake.checked, false, 'the wake word is another switch');
+  });
+
+  await card(ready({ config: { earlyAnswer: false } }), async c => {
+    assert.equal(c.early.checked, false, 'off as the device has it');
+  });
+
+  await card(state(), async c => {
+    assert.equal(c.shown(c.early), false, 'not before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
+    assert.equal(c.shown(c.early), false, 'nor when an app answers');
+  });
+}
+
+// Whether each question and its answer go out over MQTT: off by default, one switch that saves at
+// once, only where Home Assistant answers.
+async function reportExchanges() {
+  await card(ready(), async c => {
+    assert.ok(c.report, 'the switch is there');
+    assert.notEqual(c.tr('vcReport'), 'vcReport', 'it has a name');
+    assert.equal(c.reportHint.textContent, c.tr('vcReportH'), 'and a hint');
+    assert.ok(c.tr('vcReportH').includes('state/voice/exchange'), 'which names the topic');
+    assert.equal(c.shown(c.report), true, 'with Home Assistant set up');
+    assert.equal(c.report.checked, false, 'off by default');
+    c.report.checked = true;
+    c.report.dispatchEvent(new c.window.Event('change'));
+    await flush(80);
+    assert.deepEqual(c.posts().map(p => p.body), [{ reportExchanges: true }], 'the switch saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.report.checked, true, 'and shows what the device has');
+    assert.equal(c.early.checked, true, 'the answer while it loads is another switch');
+  });
+
+  await card(ready({ config: { reportExchanges: true } }), async c => {
+    assert.equal(c.report.checked, true, 'on as the device has it');
+  });
+
+  await card(state(), async c => {
+    assert.equal(c.shown(c.report), false, 'not before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
+    assert.equal(c.shown(c.report), false, 'nor when an app answers');
+  });
+}
+
+// Whether the clock listens again after every answer of an AI agent: off by default, one switch that
+// saves at once, only where Home Assistant answers.
+async function listenAfterAgent() {
+  await card(ready(), async c => {
+    assert.ok(c.listen, 'the switch is there');
+    assert.notEqual(c.tr('vcListen'), 'vcListen', 'it has a name');
+    assert.equal(c.listenHint.textContent, c.tr('vcListenH'), 'and a hint');
+    assert.ok(c.tr('vcListenH').includes('5 seconds'), 'which says how long the clock listens');
+    assert.equal(c.shown(c.listen), true, 'with Home Assistant set up');
+    assert.equal(c.listen.checked, false, 'off by default');
+    c.listen.checked = true;
+    c.listen.dispatchEvent(new c.window.Event('change'));
+    await flush(80);
+    assert.deepEqual(c.posts().map(p => p.body), [{ listenAfterAgent: true }], 'the switch saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.listen.checked, true, 'and shows what the device has');
+    assert.equal(c.report.checked, false, 'the report is another switch');
+  });
+
+  await card(ready({ config: { listenAfterAgent: true } }), async c => {
+    assert.equal(c.listen.checked, true, 'on as the device has it');
+  });
+
+  await card(state(), async c => {
+    assert.equal(c.shown(c.listen), false, 'not before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat' } }), async c => {
+    assert.equal(c.shown(c.listen), false, 'nor when an app answers');
+  });
+}
+
+// How a command Home Assistant carried out itself is confirmed: its spoken answer by default, a tone,
+// or a tone only in the areas ticked from Home Assistant's list. Each choice saves at once and only itself.
+async function confirmCommands() {
+  const AREAS = [{ id: 'kitchen', name: 'Kitchen' }, { id: 'living_room', name: 'Living room' }, { id: 'hall', name: 'Hall' }];
+  await card(ready({ areas: AREAS }), async c => {
+    assert.ok(c.confirm, 'the choice is there');
+    assert.deepEqual([...c.confirm.options].map(o => o.textContent), ['vcConfirmspeech', 'vcConfirmtone', 'vcConfirmareas'].map(k => c.tr(k)),
+      'spoken answer, tone, or tone in chosen areas');
+    for (const k of ['vcConfirm', 'vcConfirmH', 'vcAreas', 'vcAreasH', 'vcAreasWait', 'vcAreasBad', 'vcfconfirm', 'vcfconfirmAreas'])
+      assert.notEqual(c.tr(k), k, k + ' has a text');
+    assert.equal(c.shown(c.confirm), true, 'with Home Assistant set up');
+    assert.equal(c.confirm.value, 'speech', 'the spoken answer by default');
+    assert.equal(c.shown(c.areasRow), false, 'no areas to choose for the spoken answer');
+    await pick(c, c.confirm, 'tone');
+    assert.deepEqual(c.posts().map(p => p.body), [{ confirm: 'tone' }], 'the choice saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.confirm.value, 'tone', 'and shows what the device has');
+    assert.equal(c.shown(c.areasRow), false, 'a tone everywhere needs no areas');
+    await pick(c, c.confirm, 'areas');
+    assert.equal(c.shown(c.areasRow), true, 'a tone in chosen areas shows the areas');
+    assert.deepEqual(c.areaBoxes().map(a => [a.name, a.box.checked]), [['Kitchen', false], ['Living room', false], ['Hall', false]],
+      'every area of Home Assistant, by name, none ticked yet');
+    assert.equal(c.areasHint.textContent, c.tr('vcAreasH'), 'and says what ticking does');
+    const tick = async (name, on) => {
+      const { box } = c.areaBoxes().find(a => a.name === name);
+      box.checked = on;
+      box.dispatchEvent(new c.window.Event('change'));
+      await flush(80);
+    };
+    await tick('Living room', true);
+    await tick('Kitchen', true);
+    assert.deepEqual(c.posts().slice(2).map(p => p.body), [{ confirmAreas: ['living_room'] }, { confirmAreas: ['kitchen', 'living_room'] }],
+      'each tick saves the ticked areas by id, in Home Assistant\'s order');
+    assert.deepEqual(c.areaBoxes().map(a => a.box.checked), [true, true, false], 'and shows them ticked');
+    await tick('Living room', false);
+    assert.deepEqual(c.posts().pop().body, { confirmAreas: ['kitchen'] }, 'unticking saves the rest');
+  });
+
+  await card(ready({ areas: AREAS, config: { confirm: 'areas', confirmAreas: ['living_room', 'dining_room'] } }), async c => {
+    assert.equal(c.confirm.value, 'areas', 'as the device has it');
+    assert.deepEqual(c.areaBoxes().map(a => [a.name, a.box.checked]), [['Kitchen', false], ['Living room', true], ['Hall', false], ['dining_room', true]],
+      'a chosen area Home Assistant no longer lists stays, by its id, so it can be unticked');
+  });
+
+  await card(ready({ config: { confirm: 'areas' } }), async c => {
+    assert.equal(c.areasHint.textContent, c.tr('vcAreasWait'), 'before Home Assistant lists its areas the clock says it waits');
+  });
+
+  await card(ready({ areas: AREAS, areasError: 'unauthorized', config: { confirm: 'areas', confirmAreas: ['kitchen'] } }), async c => {
+    assert.equal(c.areasHint.textContent, c.tr('vcAreasBad').replace('{s}', 'unauthorized'), 'a refusal is named');
+    assert.ok(c.areasHint.classList.contains('warn'), 'and stands out');
+  });
+
+  await card(ready({ config: { confirm: 'beep' } }), async c => {
+    assert.equal(c.confirm.value, 'speech', 'an unknown choice shows as the spoken answer');
+  });
+
+  await card(state(), async c => {
+    assert.equal(c.shown(c.confirm), false, 'not before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', assistantApps: ['Chat'], config: { assistant: 'app:Chat', confirm: 'areas' } }), async c => {
+    assert.equal(c.shown(c.confirm), false, 'nor when an app answers');
+    assert.equal(c.shown(c.areasRow), false, 'and no areas either');
+  });
+
+  await card(ready(), async c => {
+    c.vc.reject = 'confirm';
+    await pick(c, c.confirm, 'tone');
+    assert.equal(c.toast(), c.tr('vcfconfirm'), 'a refused choice says why');
+    assert.equal(c.confirm.value, 'speech', 'and shows what the device kept');
+  });
+
+  await card(ready({ areas: AREAS, config: { confirm: 'areas' } }), async c => {
+    c.vc.reject = 'confirmAreas';
+    const { box } = c.areaBoxes()[0];
+    box.checked = true;
+    box.dispatchEvent(new c.window.Event('change'));
+    await flush(80);
+    assert.equal(c.toast(), c.tr('vcfconfirmAreas'), 'so does a refused area');
+    assert.equal(c.areaBoxes()[0].box.checked, false, 'and the box shows what the device kept');
+  });
+}
+
+// Whether the wake word stops the answer: on by default, one switch that saves at once, only where
+// Home Assistant answers and the wake word is on.
+async function wakeInterrupts() {
+  await card(ready({ wakeListening: true, config: { wakeWord: true } }), async c => {
+    assert.ok(c.stop, 'the switch is there');
+    assert.notEqual(c.tr('vcStop'), 'vcStop', 'it has a name');
+    assert.equal(c.stopHint.textContent, c.tr('vcStopH'), 'and says when to switch it off');
+    assert.equal(c.shown(c.stop), true, 'with Home Assistant and the wake word on');
+    assert.equal(c.stop.checked, true, 'on by default');
+    c.stop.checked = false;
+    c.stop.dispatchEvent(new c.window.Event('change'));
+    await flush(80);
+    assert.deepEqual(c.posts().map(p => p.body), [{ wakeInterrupts: false }], 'the switch saves at once and only itself');
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.stop.checked, false, 'and shows what the device has');
+    assert.equal(c.wake.checked, true, 'the wake word stays on');
+    assert.equal(c.early.checked, true, 'and so does the answer while it loads');
+  });
+
+  await card(ready({ wakeListening: true, config: { wakeWord: true, wakeInterrupts: false } }), async c => {
+    assert.equal(c.stop.checked, false, 'off as the device has it');
+  });
+
+  await card(ready(), async c => {
+    assert.equal(c.shown(c.stop), false, 'not while the wake word is off');
+    await toggle(c, true);
+    assert.equal(c.shown(c.stop), true, 'it shows once the wake word is on');
+  });
+
+  await card(ready({ wakeWordAvailable: false, config: { wakeWord: true } }), async c => {
+    assert.equal(c.shown(c.stop), false, 'nor without a wake word on the clock');
+  });
+
+  await card(state({ config: { wakeWord: true } }), async c => {
+    assert.equal(c.shown(c.stop), false, 'nor before Home Assistant is set up');
+  });
+
+  await card(state({ state: 'ready', wakeListening: true, assistantApps: ['Chat'], config: { wakeWord: true, assistant: 'app:Chat' } }), async c => {
+    assert.equal(c.shown(c.stop), false, 'nor when an app answers');
+  });
+}
+
+async function ownWord() {
+  const named = { wakeListening: true, wakeWordName: 'Hey Awtrix', wakeWordUploaded: false };
+  await card(ready({ ...named, config: { wakeWord: true } }), async c => {
+    for (const key of ['vcWord', 'vcWordH', 'vcWordPick', 'vcWordBad']) assert.notEqual(c.tr(key), key, key + ' has a text');
+    assert.equal(c.shown(c.word), true, 'with the wake word on, its word shows');
+    assert.equal(c.word.textContent, 'Hey Awtrix · ' + c.tr('svBuiltinTag'), "the release's word, marked as built in");
+    assert.equal(c.shown(c.wordBack), false, "nothing to remove while the release's word counts");
+    assert.equal(c.wordHint.textContent, c.tr('vcWordH'));
+    assert.equal(c.wakeHint.textContent, wakeHelp(c, 'Hey Awtrix'), 'the help names the word to say');
+    assert.equal(c.wordIn.accept, '.tflite,.json');
+    assert.equal(c.wordIn.multiple, true, 'model and settings are chosen together');
+
+    for (const names of [['hey_mycroft.tflite'], ['a.tflite', 'b.tflite'], ['hey_mycroft.tflite', 'hey_mycroft.json', 'notes.txt']]) {
+      choose(c, names); await flush(80);
+      assert.equal(c.toast(), c.tr('vcWordPick'), 'not a model with its settings: ' + names.join(', '));
+    }
+    assert.ok(!c.log.some(l => l.word && l.method !== 'GET'), 'and nothing is sent');
+
+    c.vc.rejectWord = 'settings: feature_step_size must be 10';
+    choose(c, ['hey_mycroft.json', 'hey_mycroft.tflite']); await flush(80);
+    assert.equal(c.toast(), 'settings: feature_step_size must be 10', 'a refusal says why');
+    assert.equal(c.word.textContent, 'Hey Awtrix · ' + c.tr('svBuiltinTag'), 'and changes nothing');
+    delete c.vc.rejectWord;
+
+    choose(c, ['hey_mycroft.json', 'hey_mycroft.tflite']); await flush(80);
+    const sent = c.log.filter(l => l.word && l.method === 'POST').pop();
+    assert.deepEqual(sent.form, ['model', 'settings'], 'model and settings go up as one form');
+    assert.equal(sent.headers['X-Awtrix-Voice'], '1', "from the clock's own page");
+    assert.equal(c.toast(), c.tr('saved'));
+    assert.equal(c.word.textContent, 'Hey Mycroft', 'the upload is the word now');
+    assert.equal(c.shown(c.wordBack), true);
+    assert.equal(c.wakeHint.textContent, wakeHelp(c, 'Hey Mycroft'), 'and the help names it');
+
+    c.wordBack.click(); await flush();
+    assert.ok(!c.log.some(l => l.word && l.method === 'DELETE'), 'the first click only asks for confirmation');
+    c.wordBack.click(); await flush(80);
+    const removed = c.log.filter(l => l.word && l.method === 'DELETE');
+    assert.equal(removed.length, 1);
+    assert.equal(removed[0].headers['X-Awtrix-Voice'], '1');
+    assert.equal(c.word.textContent, 'Hey Awtrix · ' + c.tr('svBuiltinTag'), "back to the release's word");
+    assert.equal(c.shown(c.wordBack), false);
+  });
+
+  const refused = 'wake.tflite does not belong to wake.json, upload the wake word again';
+  await card(ready({ ...named, word: { error: refused }, config: { wakeWord: true } }), async c => {
+    assert.equal(c.wordHint.textContent, c.tr('vcWordBad').replace('{s}', refused), 'an upload refused at the start says why');
+    assert.ok(c.wordHint.classList.contains('warn'));
+  });
+
+  await card(ready({ ...named, config: { wakeWord: false } }), async c => {
+    assert.equal(c.shown(c.word), false, 'with the wake word off its word hides');
+    assert.ok(!c.log.some(l => l.word), 'and is not asked for');
+  });
+
+  await card(ready({ wakeListening: true, config: { wakeWord: true } }), async c => {
+    assert.equal(c.shown(c.word), false, 'a clock that names no word shows no row');
+    assert.equal(c.wakeHint.textContent, wakeHelp(c), "and the help names the release's word");
   });
 }
 
@@ -539,10 +860,16 @@ async function reasons() {
   await homeAssistantFromScratch();
   await states();
   await wakeWord();
+  await earlyAnswer();
+  await reportExchanges();
+  await listenAfterAgent();
+  await wakeInterrupts();
+  await confirmCommands();
+  await ownWord();
   await customCutoff();
   await saving();
   await removeToken();
   await assistant();
   await reasons();
-  console.log('voice-card: gating, setup from scratch, states and reasons, wake word, custom cutoff, saving, confirmed token removal, assistant choice and reason texts passed');
+  console.log('voice-card: gating, setup from scratch, states and reasons, wake word, confirming commands, own word, custom cutoff, saving, confirmed token removal, assistant choice and reason texts passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

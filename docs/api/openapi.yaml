@@ -2736,16 +2736,22 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [config, state, error, lastError, wakeWordAvailable, wakeListening, assistantApps, pipelines]
+                required: [config, state, error, lastError, wakeWordAvailable, wakeWordName, wakeWordUploaded, wakeListening, assistantApps, pipelines, areas, areasError]
                 properties:
                   config:
                     type: object
-                    required: [enabled, wakeWord, wakeSensitivity, wakeCutoff, assistant, url, pipeline, device, tokenSet]
+                    required: [enabled, wakeWord, wakeSensitivity, wakeCutoff, wakeInterrupts, earlyAnswer, reportExchanges, listenAfterAgent, confirm, confirmAreas, assistant, url, pipeline, device, tokenSet]
                     properties:
                       enabled: { type: boolean, description: "true while assistant is ha." }
-                      wakeWord: { type: boolean, description: 'Saying "Hey AWTRIX" starts the assistant.' }
+                      wakeWord: { type: boolean, description: "Saying the wake word starts the assistant." }
                       wakeSensitivity: { type: string, enum: [low, normal, high], description: "How easily the clock hears the wake word." }
                       wakeCutoff: { type: [number, "null"], minimum: 0.3, maximum: 0.99, description: "How sure the clock must be that it heard the wake word. Replaces wakeSensitivity while set. null when not set." }
+                      wakeInterrupts: { type: boolean, description: "true: with the wake word on, saying it while Home Assistant thinks or speaks stops the answer and starts a new request." }
+                      earlyAnswer: { type: boolean, description: "true: the clock plays an MP3 answer while it still loads it." }
+                      reportExchanges: { type: boolean, description: "true: each question and Home Assistant's answer also go out over MQTT on <prefix>/state/voice/exchange. false by default." }
+                      listenAfterAgent: { type: boolean, description: "true: after every answer of a conversation agent, such as an AI, the clock listens again in the same conversation, also when the answer asks nothing. false by default." }
+                      confirm: { type: string, enum: [speech, tone, areas], description: "How the clock confirms a command Home Assistant carried out itself: its spoken answer, a short tone instead, or the tone only when everything the command switched lies in confirmAreas." }
+                      confirmAreas: { type: array, items: { type: string }, description: "Home Assistant area IDs for areas, each once." }
                       assistant: { type: string, pattern: "^(off|ha|app:[A-Za-z0-9_-]{1,32})$", description: "Who answers the knob, the wake word, MQTT and the API: off for nobody, ha for Home Assistant, app:<name> for an app." }
                       url: { type: string, description: "Home Assistant address. \"\" when none is set." }
                       pipeline: { type: string, description: "Assist pipeline ID. \"\" for the default." }
@@ -2760,10 +2766,18 @@ paths:
                     type: string
                     description: |
                       Why the last request failed. The assistant stays ready. "" once the next request starts, after five minutes or when a setting other than the wake word changes. One of connectionLost, haError, pipelineIncomplete, nothingUnderstood, audioTooSlow, timeout, microphoneFailed, playbackFailed. Later versions may add codes.
-                  wakeWordAvailable: { type: boolean, description: 'The clock can hear "Hey AWTRIX". When false, config.wakeWord does nothing.' }
-                  wakeListening: { type: boolean, description: 'The clock listens for "Hey AWTRIX" right now.' }
+                  wakeWordAvailable: { type: boolean, description: "The clock can hear a wake word. When false, config.wakeWord does nothing." }
+                  wakeWordName: { type: string, description: 'The word the clock listens for: Hey Awtrix, or the name of the word uploaded through /api/v1/voice/wake-word. "" when wakeWordAvailable is false.' }
+                  wakeWordUploaded: { type: boolean, description: 'true: the uploaded word counts. false: the release''s "Hey AWTRIX".' }
+                  wakeListening: { type: boolean, description: "The clock listens for its wake word right now." }
                   assistantApps: { type: array, items: { type: string }, description: "The installed apps that can be the assistant: scripts whose @needs names voice and that have an on_assistant method, neither modules nor headless. Disabled apps are listed too." }
                   pipelines: { type: array, items: { type: object }, description: "The voice assistants of Home Assistant (its Assist pipelines) once connected." }
+                  areas:
+                    type: array
+                    maxItems: 100
+                    items: { type: object, required: [id, name], properties: { id: { type: string }, name: { type: string } } }
+                    description: "Home Assistant's areas, once the clock is connected with config.confirm set to areas. [] before. They stay while the clock connects again."
+                  areasError: { type: string, description: 'Why Home Assistant did not list its areas or what lies in the chosen ones, as its error code such as unauthorized. Until that works, every answer is spoken. "" when nothing failed on this connection.' }
     post:
       tags: [system]
       summary: Change the voice assistant settings
@@ -2779,9 +2793,15 @@ paths:
               type: object
               properties:
                 enabled: { type: boolean, description: "false sets assistant to off, true sets it to ha, whatever it was before. assistant counts when a request has both." }
-                wakeWord: { type: boolean, description: 'true: saying "Hey AWTRIX" starts the assistant while it is ready.' }
+                wakeWord: { type: boolean, description: "true: saying the wake word starts the assistant while it is ready." }
                 wakeSensitivity: { type: string, enum: [low, normal, high], description: "low: fewer false starts. normal (default). high: hears more easily." }
                 wakeCutoff: { type: [number, "null"], minimum: 0.3, maximum: 0.99, description: "How sure the clock must be that it heard the wake word. Replaces wakeSensitivity while set. Lower hears from further away and starts by mistake more often. null removes it." }
+                wakeInterrupts: { type: boolean, description: "true (default): with the wake word on, saying it while Home Assistant thinks or speaks stops the answer, and the clock listens for a new question in the same conversation. false: the clock does not listen for the wake word while Home Assistant handles a request." }
+                earlyAnswer: { type: boolean, description: "true (default): an MP3 answer starts once its beginning has arrived, and the rest loads while it plays. false: the clock loads the whole answer first." }
+                reportExchanges: { type: boolean, description: "true: the clock sends each question and Home Assistant's answer to <prefix>/state/voice/exchange, not retained, for example for a log in Home Assistant. Anyone who can read the broker sees them. false (default): nothing is sent. Switched on, it sends only exchanges that come after." }
+                listenAfterAgent: { type: boolean, description: "true: after every answer of a conversation agent, such as an AI, the clock listens again in the same conversation, also when the answer asks nothing. As after a question, it stops listening after five seconds of silence, and after ten answers in a row it waits for the wake word again. Answers Home Assistant gives itself still need a question. false (default): only an answer with a question is followed by listening. A change counts from the next answer." }
+                confirm: { type: string, enum: [speech, tone, areas], description: "speech (default): Home Assistant's spoken answer confirms a command it carried out itself. tone: a short tone instead. areas: the tone only when everything the command switched lies in confirmAreas. Questions, answers from a conversation agent, failed commands and errors are always spoken. The clock connects again." }
+                confirmAreas: { type: array, maxItems: 32, items: { type: string, minLength: 1, maxLength: 64, pattern: '^[!#-\[\]-~]+$' }, description: "Home Assistant area IDs for confirm areas. An ID given twice counts once. [] chooses none. The clock connects again." }
                 assistant: { type: string, pattern: "^(off|ha|app:[A-Za-z0-9_-]{1,32})$", description: "off (default), ha or app:<name>. The name is an app name: not active, next, previous or order. With an app, every trigger opens the app." }
                 url: { type: string, maxLength: 512, description: "Origin only, for example http://homeassistant.local:8123." }
                 pipeline: { type: string, maxLength: 128 }
@@ -2833,6 +2853,96 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: "voiceUnavailable, \"assistant not ready\": nothing started. Home Assistant Voice is off, not connected or busy, a script records or plays, the app cannot start, or the boot intro, an update or setup mode runs."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /api/v1/voice/wake-word:
+    x-only: [tc002]
+    description: "Only while wakeWordAvailable in GET /api/v1/voice is true. Elsewhere 404."
+    get:
+      tags: [system]
+      summary: Read which word starts the assistant
+      description: |
+        The clock comes with "Hey AWTRIX". One uploaded word, a microWakeWord model as ESPHome uses them, takes its place.
+      responses:
+        "404": { $ref: "#/components/responses/NotOnThisDevice" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: The word the clock listens for.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WakeWord" }
+    post:
+      tags: [system]
+      summary: Upload your own wake word
+      description: |
+        Replaces the word uploaded before; the clock listens for it within a second and keeps it across restarts and updates. A factory reset removes it. The clock checks the model as its listener would; a word it refuses changes nothing. Only from the device's own web page: needs X-Awtrix-Voice: 1 and an Origin matching the device.
+      parameters:
+        - { name: X-Awtrix-Voice, in: header, required: true, schema: { type: string, enum: ["1"] } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [model, settings]
+              properties:
+                model: { type: string, format: binary, maxLength: 524288, description: "A streaming microWakeWord model (.tflite, int8) for features every 10 ms." }
+                settings: { type: string, format: binary, maxLength: 4096, description: "A JSON object with probability_cutoff (0 to 1) and sliding_window_size (1 to 64), at the top or under micro as in an ESPHome manifest. feature_step_size, when present, must be 10. The name comes from wake_word or DisplayName (1 to 64 bytes), else the model's file name. A SHA256, when present, must be the model's." }
+      responses:
+        "404": { $ref: "#/components/responses/NotOnThisDevice" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: The word the clock listens for now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WakeWord" }
+        "400":
+          description: "validationFailed: a file is missing, or the model or its settings are not usable. message says why."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: "forbiddenOrigin: not sent from the device's own web page."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "405":
+          description: "methodNotAllowed, \"allowed: GET, POST, DELETE\"."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "413": { $ref: "#/components/responses/PayloadTooLarge" }
+        "500":
+          description: "internalError: the folder for the word could not be created."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "507": { $ref: "#/components/responses/InsufficientStorage" }
+    delete:
+      tags: [system]
+      summary: Remove your own wake word
+      description: The clock listens for "Hey AWTRIX" again. Only from the device's own web page, like POST.
+      parameters:
+        - { name: X-Awtrix-Voice, in: header, required: true, schema: { type: string, enum: ["1"] } }
+      responses:
+        "404": { $ref: "#/components/responses/NotOnThisDevice" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: The word the clock listens for now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WakeWord" }
+        "403":
+          description: "forbiddenOrigin: not sent from the device's own web page."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "500":
+          description: "internalError: the files could not be removed."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -3358,6 +3468,16 @@ components:
         bytes: {type: integer, description: "The pack's size"}
         uploaded: {type: boolean, description: "true: your uploaded pack speaks. false: the built-in voice"}
         maxBytes: {type: integer, description: "The largest pack the clock takes"}
+    WakeWord:
+      x-only: [tc002]
+      type: object
+      required: [name, uploaded, bytes, maxBytes, error]
+      properties:
+        name: {type: string, description: "The word's name, from wake_word or DisplayName in its settings, else the model's file name"}
+        uploaded: {type: boolean, description: "true: your uploaded word counts. false: the release's"}
+        bytes: {type: integer, description: "The model's size"}
+        maxBytes: {type: integer, description: "The largest model the clock takes, 524288"}
+        error: {type: string, description: "Why your uploaded word is not used; the release's counts meanwhile. Empty when nothing is wrong"}
     Activation:
       x-only: [tc002]
       type: object

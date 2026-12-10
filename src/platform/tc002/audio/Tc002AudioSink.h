@@ -17,6 +17,7 @@
 #include "core/sound/PcmRouting.h"
 #include "core/sound/Rtttl.h"
 #include "core/synth/SongCache.h"
+#include "platform/linux/net/FileDownload.h"
 #include "platform/posix/Hold.h"
 #include "platform/tc002/audio/PlaybackPitch.h"
 #include "platform/tc002/audio/Tc002AudioLink.h"
@@ -50,6 +51,8 @@ class Tc002AudioSink final : public sound::IToneSink, public sound::IPcmSink {
   // as an alert one-shot. The first skipFrames decoded frames are dropped. Any other one-shot
   // replaces it, stopOneShot() stops it.
   bool playSystemSound(const std::string& path, uint32_t skipFrames);
+  // The same for an MP3 that is still downloading: it plays while it loads (LoadingMp3Source).
+  bool playSystemDownload(std::shared_ptr<const net::DownloadProgress> download);
   void stopSystemSound();
   // Pending until its first frame is queued; then Audible with the monotonic time that frame
   // reaches the speaker, or Failed once it can no longer start.
@@ -165,6 +168,8 @@ class Tc002AudioSink final : public sound::IToneSink, public sound::IPcmSink {
     std::string mp3File;
     std::string systemPath;
     uint32_t systemSkipFrames = 0;
+    // A system sound that plays while it downloads, in place of systemPath.
+    std::shared_ptr<const net::DownloadProgress> systemDownload;
     // Handed on to the one-shot's source, so a clip lives in one copy.
     std::shared_ptr<const std::string> clip;
     std::shared_ptr<const speech::Plan> speech;

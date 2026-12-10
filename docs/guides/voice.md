@@ -14,6 +14,15 @@ With Home Assistant as the assistant, the clock keeps a connection to it. Holdin
 request, and so does the wake word "Hey AWTRIX" once you switch it on: the clock records what you
 say and sends it to your voice assistant in Home Assistant. Home Assistant
 carries out the request and sends back a spoken answer, which the clock plays through its speaker.
+The clock asks Home Assistant to filter noise out of the recording and to even out its volume, which
+helps when you speak from across the room.
+When the answer asks you something, the clock listens again without the wake word, so you can simply
+reply. A question in the middle of the answer counts too, whether a conversation agent such as an AI
+model in Home Assistant asks it or Home Assistant itself. Other answers end the conversation, so a
+television in the room is not sent along. If you say nothing for five seconds, it stops. After ten
+replies in a row, it waits for the knob or the wake word again. With
+[Keep listening after AI answers](#keep-listening-after-ai-answers) on, the clock also listens after
+every answer of an AI.
 After a failure, the clock connects again by itself, at most every ten seconds. An app on the clock
 can answer instead of Home Assistant.
 
@@ -93,8 +102,28 @@ Its settings stay saved, so picking **Home Assistant** again is enough.
 The answer plays at the alert volume, `alertVolume`, as a share of the master volume. A radio
 station that was playing comes back afterwards. See [Volume](sounds.md#volume).
 
+With **Play the answer while it loads** on (the default), the clock starts to speak once the beginning
+of the answer has arrived and loads the rest while it speaks. With an AI agent behind Home Assistant
+it can start before the agent has finished writing. If the answer stutters, switch it off under
+**System → Voice assistant**: the clock then loads the whole answer before it speaks. This works for
+MP3 answers. Others always load in full first.
+
+**Confirm commands** decides what you hear when Home Assistant carries out a command itself, such as
+"turn off the kitchen light":
+
+- **Spoken answer** (the default): Home Assistant's answer, such as "Turned off the light".
+- **Tone**: a short rising tone instead of the answer.
+- **Tone in chosen areas**: the tone only when everything the command switched lies in the areas you
+  tick. Anything else is spoken. The clock lists Home Assistant's areas once it is connected.
+
+Questions, answers that ask something back, answers from an AI agent, commands that failed and errors
+are always spoken. Home Assistant still writes its answer, so the tone saves the time the answer takes
+to play, not the work Home Assistant does. If Home Assistant cannot list its areas or tell the clock
+what lies in them, the hint under the areas says so, and every answer is spoken.
+
 Home Assistant listens for about 15 seconds at most. To finish sooner, press the knob briefly. A
-short press before the house opens its mouth cancels the request.
+short press before the house opens its mouth cancels the request. While Home Assistant works on the
+answer or speaks it, a short press stops it, and the clock does not listen again.
 
 Turning the knob still opens the bars for brightness and volume, and a short press switches
 between them while the bars are shown, as described in
@@ -108,13 +137,21 @@ every call, and it can start by mistake now and then.
 1. In the web UI, go to **System → Voice assistant** and switch on **Wake word**. It takes effect at
    once. The switch appears once an assistant is chosen and set up.
 2. Say "Hey AWTRIX". The Home Assistant house appears on the display.
-3. Speak once the house opens its mouth wide, as after holding the knob.
+3. Ask straight away. With Home Assistant, what you say right after the word goes along: the clock
+   sends it from the moment it heard the word.
 
 The wake word works while **Status** shows *Ready*. With an app as the assistant, it opens the
 app instead and works while the app is installed and switched on. The clock does not react to it
-while it answers or handles another request. If nothing appears, say "Hey AWTRIX" again, a little
-closer to the clock. When the clock cannot listen right now, **Wake word** says *Waits until the
-assistant is ready*, and **Status** says why.
+while it answers or handles another request, except to stop an answer of Home Assistant, as described
+below. If nothing appears, say "Hey AWTRIX" again, a little closer to the clock. When the clock cannot
+listen right now, **Wake word** says *Waits until the assistant is ready*, and **Status** says why.
+
+With Home Assistant as the assistant, the wake word also stops an answer. Say it while Home Assistant
+works on the answer or speaks it: the answer stops, the clock listens again, and you can ask something new.
+Home Assistant knows what was said before, as with a question back. If you say nothing after the word,
+the clock stops listening after five seconds. The clock hears its own voice too, so an answer that sounds like
+the wake word may stop by itself. Then switch off **Stop the answer with the wake word** under
+**System → Voice assistant**. The switch appears while the wake word is on.
 
 **Sensitivity** appears while the wake word is on and sets how easily the clock hears the word. It is
 saved at once. **Low** starts by
@@ -124,6 +161,33 @@ often. **Normal** suits most rooms.
 For a finer step than the three levels, choose **Custom** and enter a **Cutoff** from 0.30 to 0.99.
 It is saved when you leave the field or press Enter. A lower value hears you from further away and
 starts by mistake more often. Choosing a level again replaces it.
+
+## Your own wake word
+
+The clock can listen for a word of your own instead of "Hey AWTRIX". It needs a
+[microWakeWord](https://github.com/kahrendt/microWakeWord) model for that: a small `.tflite` file and
+the `.json` file that belongs to it. The ready-made models of ESPHome fit, and so do models you
+train yourself with the microWakeWord tools.
+
+1. Get the model and its settings, for example `hey_jarvis.tflite` and `hey_jarvis.json`.
+2. In the web UI, go to **System → Voice assistant**. With **Wake word** on, **Word** shows the word
+   the clock listens for.
+3. Press **Upload** and choose both files together.
+
+The clock checks the model and listens for the new word within a second. **Word** and the help under
+**Wake word** show its name. The clock keeps the word across restarts and updates. **Use built-in**
+goes back to "Hey AWTRIX". A factory reset removes your word.
+
+The clock takes a streaming microWakeWord model of at most 512 KB for features every 10 ms, as
+ESPHome uses them, with settings that name `probability_cutoff` and `sliding_window_size`, at the
+top or under `micro` as in ESPHome's files. **Sensitivity** and **Cutoff** work with your word too:
+**Normal** uses the cutoff from its settings.
+
+If the clock refuses a word, it says why, and the word in use stays. If the files of your word are
+damaged, for example by a power cut while saving, **Word** says *Your upload is not used* and why,
+and the clock listens for "Hey AWTRIX" until you upload the word again.
+
+For scripts and tools: [`/api/v1/voice/wake-word`](../reference/http.md#get-apiv1voicewake-word).
 
 ## Commands for the clock's room
 
@@ -155,6 +219,99 @@ automation.
 The button works only while **Status** shows *Ready*. With an app as the assistant, it opens
 the app instead. Without discovery, publish an empty message to
 [`<prefix>/cmd/voice/start`](../reference/mqtt.md#voicestart).
+
+### Quiet the room while the clock listens
+
+A television in the room ends up in the recording: the speech recognition writes down its voices as
+well as yours, and the clock keeps listening while the TV talks. The device page has a sensor called
+**Assist state** for this. It reads `idle`, `listening`, `processing`, `responding` or `error`, from
+[`<prefix>/state/voice`](../reference/mqtt.md#statevoice). An automation can pause the TV when the
+state leaves `idle` and play it again once the clock has been idle for a moment. The entity IDs
+depend on the names in your Home Assistant:
+
+```yaml
+alias: Pause the TV while the clock listens
+mode: single
+triggers:
+  - trigger: state
+    entity_id: sensor.awtrix_assist_state
+    from: idle
+conditions:
+  - condition: state
+    entity_id: media_player.living_room
+    state: playing
+actions:
+  - action: media_player.media_pause
+    target:
+      entity_id: media_player.living_room
+  - wait_for_trigger:
+      - trigger: state
+        entity_id: sensor.awtrix_assist_state
+        to: idle
+        for: "00:00:02"
+    timeout: "00:05:00"
+  - action: media_player.media_play
+    target:
+      entity_id: media_player.living_room
+```
+
+The two seconds keep the TV paused between a question back and your answer.
+
+### Keep listening after AI answers
+
+After an answer that asks nothing, the clock waits for the knob or the wake word. If you ask an AI
+agent in Home Assistant one thing after another, for example for one joke after the next, the clock
+can listen after each of its answers as well:
+
+1. Open **System → Voice assistant** in the web UI.
+2. Switch on **Keep listening after AI answers**.
+
+After every answer of the AI agent, the clock then listens for five seconds, also when the answer
+asks nothing. You simply reply in the same conversation, as after a question. After ten replies in a
+row, the clock waits for the knob or the wake word again. Commands Home Assistant carries out itself,
+such as "turn off the light", still end the conversation unless the answer asks something.
+
+This is off by default, because talk in the room or a television then reaches the AI agent. It works
+best with the automation above, which pauses the room's media while the clock listens. Switch it off
+if the agent answers things nobody asked it.
+
+### Keep a log of questions and answers
+
+The clock can send each question and Home Assistant's answer to your MQTT broker, for example for a
+log of the day in Home Assistant. This is off by default, because anyone who can read the broker
+sees what was asked.
+
+1. Open **System → Voice assistant** in the web UI.
+2. Switch on **Report questions and answers over MQTT**.
+
+After each answer, the clock sends one message to
+[`<prefix>/state/voice/exchange`](../reference/mqtt.md#statevoiceexchange). It holds what Home
+Assistant heard, its answer as text, the conversation and whether Home Assistant answered by itself:
+
+```json
+{"question":"What's the weather tomorrow?","answer":"Sunny, up to 12 degrees.","conversation_id":"01JX4N0Q8M2V","local":false}
+```
+
+An automation can write each exchange into a to-do list, for example one of the Local To-do
+integration. Replace `awtrixNG` with your clock's prefix. The entity ID depends on the name of
+your list:
+
+```yaml
+alias: Log what the clock was asked
+mode: queued
+triggers:
+  - trigger: mqtt
+    topic: awtrixNG/state/voice/exchange
+actions:
+  - action: todo.add_item
+    target:
+      entity_id: todo.voice_log
+    data:
+      item: "{{ now().strftime('%H:%M') }} {{ trigger.payload_json.question }}"
+      description: "{{ trigger.payload_json.answer }}"
+```
+
+The messages are not retained, so the broker keeps none of them.
 
 ## Ask an AI with Lumen Assistant {#lumen-assistant}
 
@@ -302,14 +459,21 @@ shows the reason behind *Last try*:
 ## Privacy
 
 The clock records only from the start of a request until Home Assistant hears you finish, you press
-the knob, or a minute has passed. The recording goes straight to your Home Assistant, and is not
+the knob, or a minute has passed. After the wake word, the request starts where the clock heard the
+word. After an answer with a question in it, after every answer of an AI agent with **Keep listening
+after AI answers** on, or when the wake word stopped an answer, the clock records again until you
+finish, or for five seconds if you say nothing. The recording goes straight to your Home Assistant, and is not
 stored on the clock. With **Assistant** on **Off**, the microphone is not used for the assistant at
 all.
 
 With **Wake word** on, the microphone listens all the time while the assistant is ready, and while
-an app answers. The clock itself listens for "Hey AWTRIX". While it listens, it keeps at most the
+an app answers. With **Stop the answer with the wake word** on, it also listens while Home Assistant
+handles a request. The clock itself listens for its wake word. While it listens, it keeps at most the
 last second of sound in memory and stores nothing. Only the request after the wake word goes to
 Home Assistant.
+
+With **Report questions and answers over MQTT** on, the clock also sends each question and Home
+Assistant's answer as text to your MQTT broker. Anyone who can read the broker sees them.
 
 With an app as the assistant, the app records what you say and decides where it goes, for example
 to a speech service on the internet. Any app that uses voice can record while it is shown, also

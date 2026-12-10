@@ -659,10 +659,18 @@ which player it plays. See [Gamepad](../guides/gamepad.md).
 
 **Assistant** chooses who answers the knob, the wake word, the **Assist** button in Home Assistant,
 MQTT and HTTP: **Off** for nobody, Home Assistant or an installed app that can answer. **Status** shows whether it is ready and
-what to do if it is not. **Wake word** switches the experimental "Hey AWTRIX" on and off, and **Sensitivity** sets how
-easily the clock hears it. **Custom** adds a **Cutoff** field for a finer value. For Home Assistant,
+what to do if it is not. **Wake word** switches the experimental "Hey AWTRIX" on and off, **Word** shows
+which word the clock listens for and takes [your own](../guides/voice.md#your-own-wake-word), and
+**Sensitivity** sets how easily the clock hears it. **Custom** adds a **Cutoff** field for a finer value. For Home Assistant,
 enter the address and an access token under **Home Assistant settings** and press **Connect**. With
-the clock connected, you also find **HA assistant** and **Room device** there. See
+the clock connected, you also find **HA assistant** and **Room device** there. With Home Assistant,
+**Stop the answer with the wake word** lets the wake word stop an answer and ask anew, **Play the
+answer while it loads** starts the answer before all of it has arrived, and **Confirm commands**
+chooses between Home Assistant's spoken answer and a short tone, everywhere or only in the **Areas**
+you tick. **Report questions and answers over MQTT** sends each question and its answer to the
+broker, for [a log in Home Assistant](../guides/voice.md#keep-a-log-of-questions-and-answers).
+**Keep listening after AI answers** lets the clock listen for a reply after every answer of an AI
+agent, [also when it asks nothing](../guides/voice.md#keep-listening-after-ai-answers). See
 [Voice assistant](../guides/voice.md).
 
 ### iPhone

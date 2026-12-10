@@ -18,6 +18,9 @@ class VoiceApi {
     std::function<bool()> wakeListening;
     std::function<const char*()> wakeProblem;
     std::function<const char*()> appProblem;
+    // The wake word's name, "" without one, and whether it is the one the owner uploaded.
+    std::function<std::string()> wakeWordName;
+    std::function<bool()> wakeWordUploaded;
   };
   VoiceApi(VoiceRuntime& runtime, bool wakeWordAvailable, Hooks hooks);
   bool handle(const httplib::Request& request, httplib::Response& response);
