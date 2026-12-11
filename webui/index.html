@@ -1129,6 +1129,9 @@ const STR={
   grpApps:'App rotation',grpAppsH:'Which apps show is set in the Apps tab.',
   grpText:'Text',grpTextH:'How text looks and scrolls.',
   grpOverlay:'Weather overlay',grpOverlayH:'A weather effect over every app.',
+  overlayPalette:'Overlay palette',overlayPaletteH:'A built-in name or a palette file on the clock. Empty = no palette.',
+  overlayPaletteCustom:'Stored palette (from a file on the clock)',
+  overlayBlend:'Blend palette',overlayBlendH:'Smooths the colors between palette stops.',
   grpColor:'Color',grpColorH:'Color tuning for the whole display.',
   grpWifi:'Wi-Fi',grpWifiH:'Changes need a reboot.',
   grpWeb:'Web server',grpWebH:'Port and login for this page.',
@@ -1264,6 +1267,8 @@ const FIELDS={
  'scroll.holdMs':F('text','slider','Pause','Before scrolling starts and at each bounce.',{min:0,max:5000,step:100,unit:'ms'}),
  overlay:F('overlay','select','Overlay','Not linked to real weather.',{opt:[['','None']].concat(OVERLAYS.map(o=>[o,o[0].toUpperCase()+o.slice(1)]))}),
  overlaySpeed:F('overlay','slider','Overlay speed','100 % = normal speed.',{min:10,max:200,step:5,unit:'%'}),
+ overlayPalette:F('overlay','palettepick',t('overlayPalette'),t('overlayPaletteH')),
+ overlayBlend:F('overlay','toggle',t('overlayBlend'),t('overlayBlendH'),{showIf:'overlayPalette'}),
  saturation:F('color','slider','Saturation','0 % = grayscale.',{min:0,max:100,unit:'%'}),
  gamma:F('color','number','Gamma','Higher = darker mid-tones.',{min:1,max:3,step:0.1}),
  colorCorrection:F('color','color','Color correction','Fixes a color cast. White = off.'),
@@ -1981,6 +1986,29 @@ const WIDGETS={
     input.addEventListener('input',onInput);
     ctl.append(input);
     return{input,get:()=>input.value,set:v=>input.value=v??''};
+  },
+  // GET returns a palette as a resolved array, which a plain text/select cannot
+  // round-trip: a built-in array comes back as its name, an unmatched (file)
+  // array is kept and re-sent as-is until the user types a different name.
+  palettepick(ctl,def,value,onInput,key){
+    const input=el('input',{type:'text',value:'',autocomplete:'off',spellcheck:'false',
+      placeholder:def.ph||null});
+    const names=def.list&&def.list.length?def.list:PAL_BUILTIN.map(p=>p[0]);
+    const id='dl_'+key;input.setAttribute('list',id);
+    let dl=document.getElementById(id);
+    if(!dl){dl=el('datalist',{id});document.body.append(dl);}
+    dl.replaceChildren(...names.map(v=>el('option',{value:v})));
+    let custom=null;
+    const label=t('overlayPaletteCustom');
+    const set=v=>{
+      if(Array.isArray(v)){custom=v.slice();input.value=label;}
+      else{custom=null;input.value=v??'';}
+    };
+    set(value);
+    input.addEventListener('input',onInput);
+    ctl.append(input);
+    return{input,set,
+      get:()=>custom&&input.value===label?custom.slice():(input.value.trim()||null)};
   },
 };
 let configFieldSeq=0;
@@ -4024,9 +4052,19 @@ function viewScripts(view){
   poller(refreshShared,3000);
 }
 const NESTED=['scroll'];
+function overlayPaletteFrom(palette){
+  if(!palette)return null;
+  if(!Array.isArray(palette))return palette;
+  const norm=a=>a.map(h=>String(h).replace(/^#/,'').toUpperCase()).join(' ');
+  const hit=PAL_BUILTIN.find(p=>norm(p[1].split(' '))===norm(palette));
+  return hit?hit[0]:palette.slice();
+}
 function mergeDisplayData(settings,display){
+  const os=display.overlaySettings||{};
   const data={...settings,power:!!display.power,overlay:display.overlay||'',
-    overlaySpeed:Math.round(((display.overlaySettings||{}).speed??1)*100)};
+    overlaySpeed:Math.round((os.speed??1)*100),
+    overlayPalette:overlayPaletteFrom(os.palette??null),
+    overlayBlend:os.blend??true};
   for(const n of NESTED){
     for(const[k,v]of Object.entries(data[n]||{}))data[n+'.'+k]=v;
     delete data[n];
@@ -4035,36 +4073,64 @@ function mergeDisplayData(settings,display){
   return data;
 }
 async function viewDisplay(view){
-  let data;
+  let data,paletteNames=null;
   try{
     if(!S.transitions.length||!S.aud){
       const caps=(await api('/api/v1/capabilities')).data||{};
       if(!S.transitions.length)S.transitions=caps.transitions||[];
       if(!S.aud)readAudioCaps(caps);
+      if(caps.palettes)paletteNames=caps.palettes;
     }
+    paletteNames=paletteNames||S.caps?.palettes||null;
     data=mergeDisplayData((await api('/api/v1/settings')).data,(await api('/api/v1/display')).data);
   }catch(e){view.append(el('div',{class:'card wide'},t('neterr')));return;}
   FIELDS.autoBrightness.g=hasLight()?'bright':'hidden';
   FIELDS.brightness.h=hasLight()?BRI_H:'';
+  FIELDS.overlayPalette.list=paletteNames&&paletteNames.length?paletteNames:PAL_BUILTIN.map(p=>p[0]);
   //linux:begin
   FIELDS.enlargeApps.g=S.enlargeApps?'text':'hidden';
   //linux:end
+  let dispFields=null;
   const page=settingsPage(view,async(payload)=>{
     const disp={},set={};
+    let overlayCleared=false;
     for(const[k,v]of Object.entries(payload)){
       if(k==='power')disp.power=v;
-      else if(k==='overlay')disp.overlay=v===''?null:v;
-      else if(k==='overlaySpeed')disp.overlaySettings={speed:v/100};
+      else if(k==='overlay'){disp.overlay=v===''?null:v;overlayCleared=v==='';}
+      else if(k==='overlaySpeed'||k==='overlayPalette'||k==='overlayBlend'){}
       else{
         const n=NESTED.find(p=>k.startsWith(p+'.'));
         if(n)(set[n]||(set[n]={}))[k.slice(n.length+1)]=v;
         else set[k]=(k in NULLABLE&&v===NULLABLE[k])?null:v;
       }
     }
+    // The firmware replaces overlaySettings wholesale, so a partial object
+    // would clear the palette and reset blend. Always send all three, read
+    // from the fields so untouched values keep what was loaded. Clearing the
+    // overlay itself resets it there, so send no overlaySettings with it.
+    const anyOverlaySettings=['overlaySpeed','overlayPalette','overlayBlend'].some(k=>k in payload);
+    if(!overlayCleared&&(anyOverlaySettings||'overlay'in payload)){
+      const f=dispFields||{};
+      const speed=f.overlaySpeed?f.overlaySpeed.get():(payload.overlaySpeed??data.overlaySpeed);
+      const palette=f.overlayPalette?f.overlayPalette.get():(payload.overlayPalette??data.overlayPalette);
+      const blend=f.overlayBlend?f.overlayBlend.get():(payload.overlayBlend??data.overlayBlend);
+      disp.overlaySettings={speed:speed/100,palette:palette||null,blend:blend!==false};
+    }
     if(Object.keys(set).length)await req('PATCH','/api/v1/settings',set);
     if(Object.keys(disp).length)await req('PATCH','/api/v1/display',disp);
+    // Clearing the overlay reset overlaySettings on the device (applyDisplay
+    // assigns EffectSettings{}: speed 1, no palette, blend true), so reset the
+    // fields to those defaults too. set() re-bases each field's init value, so
+    // the save-bar rebase after saveFn keeps them clean at the defaults
+    // instead of re-basing the stale typed values the device has dropped.
+    if(overlayCleared&&dispFields){
+      dispFields.overlaySpeed?.set(100);
+      dispFields.overlayPalette?.set(null);
+      dispFields.overlayBlend?.set(true);
+      data.overlaySpeed=100;data.overlayPalette=null;data.overlayBlend=true;
+    }
   },async()=>{});
-  renderSettingsInto(page,data,FIELDS,SET_GROUPS);
+  dispFields=renderSettingsInto(page,data,FIELDS,SET_GROUPS);
   advancedSection(page,data,FIELDS,[...SOUND_KEYS,...Object.keys(APPF),'weekdayBar','dateWeekdayBar']);
 }
 async function viewSystem(view){

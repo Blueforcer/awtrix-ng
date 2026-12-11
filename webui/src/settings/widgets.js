@@ -185,6 +185,29 @@ const WIDGETS={
     ctl.append(input);
     return{input,get:()=>input.value,set:v=>input.value=v??''};
   },
+  // GET returns a palette as a resolved array, which a plain text/select cannot
+  // round-trip: a built-in array comes back as its name, an unmatched (file)
+  // array is kept and re-sent as-is until the user types a different name.
+  palettepick(ctl,def,value,onInput,key){
+    const input=el('input',{type:'text',value:'',autocomplete:'off',spellcheck:'false',
+      placeholder:def.ph||null});
+    const names=def.list&&def.list.length?def.list:PAL_BUILTIN.map(p=>p[0]);
+    const id='dl_'+key;input.setAttribute('list',id);
+    let dl=document.getElementById(id);
+    if(!dl){dl=el('datalist',{id});document.body.append(dl);}
+    dl.replaceChildren(...names.map(v=>el('option',{value:v})));
+    let custom=null;
+    const label=t('overlayPaletteCustom');
+    const set=v=>{
+      if(Array.isArray(v)){custom=v.slice();input.value=label;}
+      else{custom=null;input.value=v??'';}
+    };
+    set(value);
+    input.addEventListener('input',onInput);
+    ctl.append(input);
+    return{input,set,
+      get:()=>custom&&input.value===label?custom.slice():(input.value.trim()||null)};
+  },
 };
 let configFieldSeq=0;
 function mkField(key,def,value,onInput){
