@@ -398,6 +398,9 @@ std::string dataUri(const char* type, const unsigned char* bytes, unsigned int l
   // encode_base64 writes every one of those characters (including '=' padding for
   // n%3==1 and n%3==2) plus a NUL at index [length]. So the '\n' fill below is fully
   // overwritten and can never survive into the string; changing it to '\0' fixed nothing.
+  // History note: the literal at 8137cee held a raw NUL byte, so the '\0' spelling in
+  // e7867da was the same value, not a fix. The '\n' sentinel here, introduced in
+  // 129511a, is a new sentinel choice, not a return to an earlier '\n'.
   std::string b64(encode_base64_length(length), '\n');
   encode_base64(bytes, length, reinterpret_cast<unsigned char*>(&b64[0]));
   return std::string("data:image/") + type + ";base64," + b64;
