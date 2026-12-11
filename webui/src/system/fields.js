@@ -17,7 +17,7 @@ const SYSF={
  dns2:F('wifi','text','DNS 2','Fallback if the first one does not answer.',{showIf:'netStatic'}),
  wifiConnectTimeout:F('wifi','number','Connect timeout','How long to wait for Wi-Fi at startup before the setup hotspot opens.',{min:5000,max:120000,unit:'ms'}),
  wifiRoamRssi:F('wifi','number','Roam below','Switch access point when the signal stays this weak. 0 = off.',{min:-90,max:0,unit:'dBm'}),
- webPort:F('web','number','Port','Default 80.',{min:1,max:65535}),
+ webPort:F('web','number','Port','Default 80.',{min:0,max:65535}),
  authEnabled:F('web','toggle','Enable login','Ask for a login on this page and the API.'),
  authUser:F('web','text','Username','Needed once a login is required.'),
  authPass:F('web','secret','Password','Leave empty to keep the saved password.',{confirm:true}),
