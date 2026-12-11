@@ -18,9 +18,36 @@ std::size_t s_allocatedBytes = 0;
 std::size_t s_liveBytes = 0;
 int s_failNothrowNth = 0;
 
+// The header only locates the block to free once a pointer is proven to be ours;
+// the magic field is gone because a registry now proves membership (see deallocate()).
 struct alignas(std::max_align_t) AllocHeader {
   std::size_t bytes;
 };
+
+// Registry of LIVE harness allocations. Its storage is obtained only with
+// std::malloc/std::realloc/std::free and it is never destroyed (plain POD globals,
+// no C++ object with a destructor), so it can never recurse into the harness
+// operator new and can never be gone while a later free still needs it. Lookup
+// allocates nothing; erase is swap-with-last.
+struct LiveEntry {
+  void* ptr;
+  std::size_t bytes;
+};
+LiveEntry* s_liveEntries = nullptr;
+std::size_t s_liveCount = 0;
+std::size_t s_liveCapacity = 0;
+
+bool registryInsert(void* p, std::size_t bytes) {
+  if (s_liveCount == s_liveCapacity) {
+    const std::size_t newCapacity = s_liveCapacity == 0 ? 64 : s_liveCapacity * 2;
+    auto* grown = static_cast<LiveEntry*>(std::realloc(s_liveEntries, newCapacity * sizeof(LiveEntry)));
+    if (!grown) return false;
+    s_liveEntries = grown;
+    s_liveCapacity = newCapacity;
+  }
+  s_liveEntries[s_liveCount++] = LiveEntry{p, bytes};
+  return true;
+}
 
 bool shouldFail(std::size_t n) {
   if (s_trackAllocations) s_allocatedBytes += n;
@@ -31,15 +58,38 @@ void* allocate(std::size_t n) {
   auto* h = static_cast<AllocHeader*>(std::malloc(sizeof(AllocHeader) + n));
   if (!h) return nullptr;
   h->bytes = n;
+  void* user = h + 1;
+  if (!registryInsert(user, n)) {
+    std::free(h);
+    return nullptr;
+  }
   s_liveBytes += n;
-  return h + 1;
+  return user;
 }
 
 void deallocate(void* p) {
   if (!p) return;
-  auto* h = static_cast<AllocHeader*>(p) - 1;
-  s_liveBytes -= h->bytes;
-  std::free(h);
+  // Membership in the live registry is the only test ever made on a freed pointer.
+  // The previous magic-word check read 16 bytes BEFORE every pointer, including
+  // system allocations (e.g. out-of-line libc++ std::string buffers from the system
+  // operator new on macOS, where this TU's operator new is not interposed) whose
+  // preceding bytes may be unmapped or belong to another object: that read is UB
+  // and can fault. System pointers are simply absent from the set, so no read
+  // before p and no pointer arithmetic on p happens until membership is proven.
+  for (std::size_t i = 0; i < s_liveCount; ++i) {
+    if (s_liveEntries[i].ptr == p) {
+      const std::size_t bytes = s_liveEntries[i].bytes;
+      s_liveEntries[i] = s_liveEntries[s_liveCount - 1];
+      --s_liveCount;
+      s_liveBytes -= bytes;
+      auto* h = static_cast<AllocHeader*>(p) - 1;  // Safe: membership is proven.
+      std::free(h);
+      return;
+    }
+  }
+  // System allocation: never counted in s_liveBytes (only allocate() adds to it),
+  // so freeing it must subtract nothing.
+  std::free(p);
 }
 }
 
@@ -343,9 +393,44 @@ void test_unsafe_names_rejected() {
 }
 
 std::string dataUri(const char* type, const unsigned char* bytes, unsigned int length) {
-  std::string b64(encode_base64_length(length), ' ');
+  // Checked against .pio/libdeps/native/base64/src/base64.hpp: encode_base64_length(n)
+  // is (n+2)/3*4, the exact encoded character count excluding the NUL terminator, and
+  // encode_base64 writes every one of those characters (including '=' padding for
+  // n%3==1 and n%3==2) plus a NUL at index [length]. So the '\n' fill below is fully
+  // overwritten and can never survive into the string; changing it to '\0' fixed nothing.
+  // History note: the literal at 8137cee held a raw NUL byte, so the '\0' spelling in
+  // e7867da was the same value, not a fix. The '\n' sentinel here, introduced in
+  // 129511a, is a new sentinel choice, not a return to an earlier '\n'.
+  std::string b64(encode_base64_length(length), '\n');
   encode_base64(bytes, length, reinterpret_cast<unsigned char*>(&b64[0]));
   return std::string("data:image/") + type + ";base64," + b64;
+}
+
+// With the '\n' fill in dataUri() and in the raw buffer below, no fill character may
+// survive: encode_base64 overwrites all encode_base64_length(n) bytes for every residue.
+void test_base64_fill_never_leaks_into_data_uri() {
+  const std::string prefix = "data:image/gif;base64,";
+  const unsigned char three[] = {0x01, 0x02, 0x03};
+  const unsigned char four[] = {0x01, 0x02, 0x03, 0x04};
+  const unsigned char five[] = {0x01, 0x02, 0x03, 0x04, 0x05};
+  struct Case {
+    const unsigned char* bytes;
+    unsigned int length;
+  };
+  const Case cases[] = {{three, 3}, {four, 4}, {five, 5}, {kGif8x8TwoFrames, kGif8x8TwoFrames_len}};
+  for (const Case& c : cases) {
+    const std::string uri = dataUri("gif", c.bytes, c.length);
+    TEST_ASSERT_EQUAL_UINT(prefix.size() + encode_base64_length(c.length), uri.size());
+    TEST_ASSERT_TRUE(uri.compare(0, prefix.size(), prefix) == 0);
+    TEST_ASSERT_TRUE(uri.find('\0') == std::string::npos);
+    TEST_ASSERT_TRUE(uri.find('\n') == std::string::npos);
+    std::string raw(encode_base64_length(c.length), '\n');
+    encode_base64(c.bytes, c.length, reinterpret_cast<unsigned char*>(&raw[0]));
+    TEST_ASSERT_EQUAL_UINT(encode_base64_length(c.length), raw.size());
+    TEST_ASSERT_TRUE(raw.find('\0') == std::string::npos);
+    TEST_ASSERT_TRUE(raw.find('\n') == std::string::npos);
+    TEST_ASSERT_TRUE(uri.substr(prefix.size()) == raw);
+  }
 }
 
 void test_data_uri_icon_draws_and_keeps_animating_from_the_cache() {
@@ -387,7 +472,8 @@ void test_data_uri_icons_are_cached_apart_and_decoded_by_their_type() {
 
 void test_unsupported_icon_text_is_rejected_without_io() {
   useAsset(kGif8x8TwoFrames, kGif8x8TwoFrames_len);
-  std::string raw(encode_base64_length(kGif8x8TwoFrames_len), ' ');
+  // '\n' fill is fully overwritten by encode_base64; see dataUri().
+  std::string raw(encode_base64_length(kGif8x8TwoFrames_len), '\n');
   encode_base64(kGif8x8TwoFrames, kGif8x8TwoFrames_len,
                 reinterpret_cast<unsigned char*>(&raw[0]));
   ScriptIcon si;
@@ -719,6 +805,52 @@ void test_destroying_a_set_frees_everything_it_held() {
   TEST_ASSERT_EQUAL_UINT(baseline, s_liveBytes);
 }
 
+void test_deallocate_distinguishes_system_and_harness_pointers() {
+  const std::size_t baseline = s_liveBytes;
+  // System pointer: freeing it through deallocate() must not fault, read before
+  // it, or change the harness accounting (it was never counted).
+  void* systemPtr = std::malloc(32);
+  TEST_ASSERT_NOT_NULL(systemPtr);
+  deallocate(systemPtr);
+  TEST_ASSERT_EQUAL_UINT(baseline, s_liveBytes);
+  // Harness pointer: deallocate() must subtract exactly the requested size.
+  void* harnessPtr = ::operator new(48);
+  TEST_ASSERT_NOT_NULL(harnessPtr);
+  TEST_ASSERT_EQUAL_UINT(baseline + 48, s_liveBytes);
+  deallocate(harnessPtr);
+  TEST_ASSERT_EQUAL_UINT(baseline, s_liveBytes);
+  // A second accounting check after a full release/destroy cycle (as the release
+  // tests above assert) must still show the baseline: the entry was removed, so
+  // nothing is double-subtracted later.
+  {
+    ScriptIcon si;
+    auto set = si.createSet();
+    Canvas c(41, 8);
+    si.setPanelSize(c.width(), c.height());
+    const auto asset = sizedGif(8, 8);
+    useAsset(asset.data(), asset.size());
+    TEST_ASSERT_TRUE(set->draw(c, "a", 0, 0, 0));
+    set->release();
+  }
+  TEST_ASSERT_EQUAL_UINT(baseline, s_liveBytes);
+}
+
+void test_harness_then_system_free_cannot_corrupt_live_bytes() {
+  const std::size_t baseline = s_liveBytes;
+  for (int i = 0; i < 4; ++i) {
+    void* harnessPtr = ::operator new(64);
+    TEST_ASSERT_EQUAL_UINT(baseline + 64, s_liveBytes);
+    deallocate(harnessPtr);
+    TEST_ASSERT_EQUAL_UINT(baseline, s_liveBytes);
+    // Not asserting address reuse itself: even if this system allocation reuses
+    // the just-freed harness address, freeing it must subtract nothing.
+    void* systemPtr = std::malloc(64);
+    TEST_ASSERT_NOT_NULL(systemPtr);
+    deallocate(systemPtr);
+    TEST_ASSERT_EQUAL_UINT(baseline, s_liveBytes);
+  }
+}
+
 void test_missing_icon_is_looked_up_once_per_showing() {
   useAsset(nullptr, 0);
   ScriptIcon si;
@@ -928,6 +1060,7 @@ int main(int, char**) {
   RUN_TEST(test_offset_is_honoured);
   RUN_TEST(test_invalidate_reloads_wide_icon);
   RUN_TEST(test_unsafe_names_rejected);
+  RUN_TEST(test_base64_fill_never_leaks_into_data_uri);
   RUN_TEST(test_data_uri_icon_draws_and_keeps_animating_from_the_cache);
   RUN_TEST(test_data_uri_icons_are_cached_apart_and_decoded_by_their_type);
   RUN_TEST(test_unsupported_icon_text_is_rejected_without_io);
@@ -949,6 +1082,8 @@ int main(int, char**) {
   RUN_TEST(test_release_frees_streamed_and_static_icons_and_reloads_once);
   RUN_TEST(test_release_on_empty_set_allocates_nothing);
   RUN_TEST(test_destroying_a_set_frees_everything_it_held);
+  RUN_TEST(test_deallocate_distinguishes_system_and_harness_pointers);
+  RUN_TEST(test_harness_then_system_free_cannot_corrupt_live_bytes);
   RUN_TEST(test_missing_icon_is_looked_up_once_per_showing);
   RUN_TEST(test_release_drops_oom_backoff_and_log_is_rate_limited);
   RUN_TEST(test_two_sets_hold_the_same_icon_independently);
