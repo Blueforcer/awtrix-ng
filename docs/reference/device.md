@@ -66,8 +66,11 @@ An example. The tables below explain every key.
   "batteryPinMillivolts": 2290,
   "lowBattery": false,
   "temperature": 21.5,
+  "temperatureRaw": 30.5,
   "humidity": 42,
+  "humidityRaw": 42,
   "pressureHpa": 1013.2,
+  "sensorType": "BME280",
   "matrixPower": true,
   "currentApp": "Time",
   "indicators": [
@@ -139,8 +142,11 @@ An example. The tables below explain every key.
   "batteryPinMillivolts": 2290,
   "lowBattery": false,
   "temperature": 21.5,
+  "temperatureRaw": 30.5,
   "humidity": 42,
+  "humidityRaw": 42,
   "pressureHpa": 1013.2,
+  "sensorType": "BME280",
   "matrixPower": true,
   "currentApp": "Time",
   "indicators": [
@@ -253,13 +259,16 @@ An example. The tables below explain every key.
 !!! warning "Check that a key exists before you read it"
     These keys are **left out completely** – not `null`, not `0` – when the hardware is missing:
     `psramTotalBytes`, `psramFreeBytes`, `lightLevel`, `ldrRaw`, `batteryPercent`,
-    `batteryVoltage`, `batteryPinMillivolts`, `lowBattery`, `temperature`, `humidity`
-    and `pressureHpa`.
+    `batteryVoltage`, `batteryPinMillivolts`, `lowBattery`, `temperature`, `temperatureRaw`,
+    `humidity`, `humidityRaw`, `pressureHpa` and `sensorType`.
 <!-- /only -->
 <!-- only tc002 -->
 !!! warning "Check that a key exists before you read it"
     `batteryPercent`, `batteryVoltage` and `lowBattery` are **left out completely** – not `null`,
     not `0` – until the clock has reported its battery.
+<!-- /only -->
+<!-- only tc002 -->
+`temperature`, `temperatureRaw`, `humidity`, `humidityRaw`, `pressureHpa` and `sensorType` never appear in this device state: the host has no local sensor, and the readings a remote host receives from its clock over the wire carry only the calibrated values, with no raw values or sensor type.
 <!-- /only -->
 
 ## Always-present fields
@@ -399,10 +408,11 @@ and it drops a little under load.
 ## Environment fields (conditional)
 
 **Only when a temperature sensor was found at startup.** AWTRIX looks for BME280, then BMP280,
-then HTU21DF, then SHT31, then AHT10. If none answers – or if `pinI2cSda` / `pinI2cScl` is `-1` – all three
-keys are left out. A sensor you connect later is found only after a restart.
+then HTU21DF, then SHT31, then AHT10. If none answers – or if `pinI2cSda` / `pinI2cScl` is `-1` – the
+environment keys are left out. A sensor you connect later is found only after a restart.
 
-Only the values the sensor can measure appear:
+Only the values the sensor can measure appear. `temperatureRaw` follows `temperature`, once the
+first reading has arrived, and `humidityRaw` follows `humidity`:
 
 | Sensor | `temperature` | `humidity` | `pressureHpa` |
 | --- | :---: | :---: | :---: |
@@ -415,8 +425,11 @@ Only the values the sensor can measure appear:
 | Key | Type | Range | Units | Meaning |
 | --- | --- | --- | --- | --- |
 | `temperature` | number | sensor-dependent, one decimal | °C | Temperature plus `tempOffset`. **Always Celsius**, whatever `useCelsius` says – that setting changes only the display. |
+| `temperatureRaw` | number | sensor-dependent, one decimal | °C | Temperature as the sensor measured it, before `tempOffset`. Use it to report a wrong reading: `temperature` minus `temperatureRaw` is the offset in use. |
 | `humidity` | number | sensor-dependent, one decimal | percent RH | Relative humidity plus `humOffset`. Left out on temperature-only sensors. |
+| `humidityRaw` | number | sensor-dependent, one decimal | percent RH | Relative humidity as the sensor measured it, before `humOffset`. Left out where `humidity` is left out. |
 | `pressureHpa` | number | sensor-dependent, one decimal | hPa | Air pressure. Only with a BME280 or BMP280. |
+| `sensorType` | string | `BME280`, `BMP280`, `HTU21DF`, `SHT31`, `AHT10` | - | The sensor found at startup. An AHT20 reports as `AHT10`. |
 <!-- /only -->
 
 <!-- only tc002 -->

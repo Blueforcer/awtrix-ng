@@ -1,11 +1,10 @@
 #include "system/PeripheryService.h"
 #include "core/sensing/BatteryModel.h"
+#include "core/sensing/SensorModel.h"
 
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <WiFiClient.h>
-
-#include <cmath>
 
 #include "core/CoreEngine.h"
 #include "core/input/ButtonWebhook.h"
@@ -83,11 +82,7 @@ void PeripheryService::tick(int64_t nowMs) {
   }
 
   const SensorReading sr = board_->sensors().read();
-  if (sr.present) {
-    if (std::isfinite(sr.temperatureC)) rt.temperatureC = sr.temperatureC + cfg.tempOffset;
-    if (sr.hasHumidity && std::isfinite(sr.humidity)) rt.humidity = sr.humidity + cfg.humOffset;
-    if (sr.hasPressure && std::isfinite(sr.pressureHpa)) rt.pressureHpa = sr.pressureHpa;
-  }
+  applySensorReading(rt, sr, cfg.tempOffset, cfg.humOffset);
 }
 
 }

@@ -22,6 +22,12 @@ struct RuntimeState : PlatformInputState {
   float temperatureC = 0.0f;
   float humidity = 0.0f;
   float pressureHpa = 0.0f;
+  // The chip values before tempOffset/humOffset, for the device API. The has flags stay false
+  // until a finite reading has arrived, so an absent sensor never reports a made-up zero.
+  float temperatureRawC = 0.0f;
+  float humidityRaw = 0.0f;
+  bool hasTemperatureRaw = false;
+  bool hasHumidityRaw = false;
   float lightLevel = 0.0f;
   uint16_t ldrRaw = 0;
   uint16_t batteryPinMillivolts = 0;

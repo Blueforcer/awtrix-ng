@@ -6,6 +6,7 @@
 #include "core/CoreEngine.h"
 #include "core/api/JsonWriter.h"
 #include "core/api/StateJson.h"
+#include "core/sensing/SensorModel.h"
 
 using namespace awtrix;
 
@@ -115,6 +116,103 @@ static void test_platform_members_follow_the_shared_ones() {
   TEST_ASSERT_EQUAL_STRING(tail.c_str(), json.substr(json.size() - tail.size()).c_str());
 }
 
+// Raw readings come from the chip, before tempOffset/humOffset; the calibrated fields keep
+// their meaning. One decimal, like their calibrated siblings.
+static void test_raw_readings_and_sensor_type_are_reported() {
+  Fixture f;
+  RuntimeState& rt = f.engine.state().runtime();
+  SensorReading r;
+  r.present = true;
+  r.hasHumidity = true;
+  r.hasPressure = true;
+  r.temperatureC = 30.46f;
+  r.humidity = 55.04f;
+  r.pressureHpa = 1013.24f;
+  applySensorReading(rt, r, -9.0f, -5.0f);
+
+  DeviceFacts facts = esp32Facts();
+  facts.hasPressure = true;
+  facts.sensorType = "BME280";
+  const std::string json = buildDeviceJson(f.engine, "a1b2c3d4e5f6", facts);
+  TEST_ASSERT_NOT_EQUAL(std::string::npos,
+      json.find(R"("temperature":21.5,"temperatureRaw":30.5,"humidity":50,"humidityRaw":55,)"
+                R"("pressureHpa":1013.2,"sensorType":"BME280")"));
+}
+
+// No sensor was found: no temperature fields at all, and no sensor type. Never a zero.
+static void test_no_sensor_leaves_raw_fields_and_type_out() {
+  Fixture f;
+  RuntimeState& rt = f.engine.state().runtime();
+  rt.temperatureRawC = 30.5f;
+  rt.hasTemperatureRaw = true;
+  rt.humidityRaw = 55.0f;
+  rt.hasHumidityRaw = true;
+
+  DeviceFacts facts = esp32Facts();
+  facts.hasTemperature = false;
+  facts.hasHumidity = false;
+  facts.hasPressure = false;
+  const std::string json = buildDeviceJson(f.engine, "a1b2c3d4e5f6", facts);
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("temperatureRaw")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidityRaw")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("sensorType")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("temperature":)"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidity":)"));
+}
+
+// The chip was found but no reading has arrived yet: the type is known, the raw values are not
+// reported as a made-up zero.
+static void test_a_found_sensor_without_a_reading_reports_no_raw() {
+  Fixture f;
+  DeviceFacts facts = esp32Facts();
+  facts.sensorType = "SHT31";
+  const std::string json = buildDeviceJson(f.engine, "a1b2c3d4e5f6", facts);
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, json.find(R"("temperature":21.5,"humidity":40)"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("temperatureRaw")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidityRaw")"));
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, json.find(R"("sensorType":"SHT31")"));
+}
+
+// A temperature-only sensor (BMP280) has no humidity, raw or calibrated.
+static void test_raw_humidity_stays_out_without_a_humidity_sensor() {
+  Fixture f;
+  RuntimeState& rt = f.engine.state().runtime();
+  rt.temperatureRawC = 30.5f;
+  rt.hasTemperatureRaw = true;
+  rt.humidityRaw = 55.0f;
+  rt.hasHumidityRaw = true;
+
+  DeviceFacts facts = esp32Facts();
+  facts.hasHumidity = false;
+  facts.sensorType = "BMP280";
+  const std::string json = buildDeviceJson(f.engine, "a1b2c3d4e5f6", facts);
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, json.find(R"("temperatureRaw":30.5)"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidity")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidityRaw")"));
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, json.find(R"("sensorType":"BMP280")"));
+}
+
+// The remote host gets only calibrated values over the wire: RemoteRole::takeReadings writes
+// rt.temperatureC / rt.humidity directly and never calls applySensorReading, and the wire
+// Sensors (RemoteWire) carry no raw values or sensor type. So the calibrated keys are
+// reported, but the raw keys and sensorType stay out; do not "fix" this by expecting raw keys.
+static void test_remote_path_reports_calibrated_values_without_raw_or_type() {
+  Fixture f;
+  RuntimeState& rt = f.engine.state().runtime();
+  rt.hasTemperatureRaw = false;
+  rt.hasHumidityRaw = false;
+
+  DeviceFacts facts = esp32Facts();
+  facts.hasTemperature = true;
+  facts.hasHumidity = true;
+  // sensorType left empty (the default), as no sensor type crosses the wire.
+  const std::string json = buildDeviceJson(f.engine, "a1b2c3d4e5f6", facts);
+  TEST_ASSERT_NOT_EQUAL(std::string::npos, json.find(R"("temperature":21.5)"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("temperatureRaw")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("humidityRaw")"));
+  TEST_ASSERT_EQUAL(std::string::npos, json.find(R"("sensorType")"));
+}
+
 static void test_mirror_status_reports_the_followed_clock() {
   Fixture f;
   mirror::Status& status = f.engine.state().runtime().mirror;
@@ -133,6 +231,11 @@ static void test_mirror_status_reports_the_followed_clock() {
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_esp32_document_is_unchanged);
+  RUN_TEST(test_raw_readings_and_sensor_type_are_reported);
+  RUN_TEST(test_no_sensor_leaves_raw_fields_and_type_out);
+  RUN_TEST(test_a_found_sensor_without_a_reading_reports_no_raw);
+  RUN_TEST(test_raw_humidity_stays_out_without_a_humidity_sensor);
+  RUN_TEST(test_remote_path_reports_calibrated_values_without_raw_or_type);
   RUN_TEST(test_members_a_platform_cannot_measure_are_left_out);
   RUN_TEST(test_mirror_status_reports_the_followed_clock);
   RUN_TEST(test_platform_members_follow_the_shared_ones);

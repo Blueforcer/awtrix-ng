@@ -68,6 +68,7 @@ std::string buildDeviceStateJson(CoreEngine& engine, IBoard& board, const std::s
   facts.hasTemperature = sensors.hasSensor();
   facts.hasHumidity = sensors.hasHumidity();
   facts.hasPressure = sensors.hasPressure();
+  if (sensors.hasSensor()) facts.sensorType = sensors.sensorName();
   facts.scriptingRunning = scriptingRunning;
   return buildDeviceJson(engine, uid, facts);
 }
