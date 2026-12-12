@@ -139,23 +139,24 @@ bool HttpApiServer::rejectedByProvisioning(const Request& req, bool methodValid)
 // client, in which case the caller must stop.
 bool HttpApiServer::takeBody(Request& req) {
   const bool rawSource = api::isRawBodyWrite(req.method, req.path);
-  BodyArena& arena = rawSource ? sourceArena_ : bodyArena_;
   // Which reading is honest depends on how the body arrived. One the arena took charge of had
   // its ceiling taken at RAW_START, which is what leaves the arena in any state but Idle. Idle
   // means the arena collected nothing for this body - it declared no length, so there was
   // nothing to receive - and a stored reading from an earlier request would not be its own.
-  // Both readings are taken before this handler makes its own copy.
   const std::size_t sourceCeiling =
-      rawSource ? sourceCeilingFor(arena.state() != BodyArena::State::Idle, sourceCeiling_,
+      rawSource ? sourceCeilingFor(bodyArena_.state() != BodyArena::State::Idle, sourceCeiling_,
                                    script::heap::growthBudget())
                 : 0;
 
-  // Overflow is the one state both ways of not fitting end in: a declared length the arena would
-  // not allocate for at all, and a body that overran the buffer it did get.
-  if (arena.state() == BodyArena::State::Overflow) {
-    arena.reset();
-    if (rawSource) {
-      arena.release();
+  // Overflow is the one state every way of not fitting ends in: a declared length the arena would
+  // not allocate for, a failed allocation, and a body that overran the buffer it did get.
+  if (bodyArena_.state() == BodyArena::State::Overflow) {
+    const bool allocationFailed = arenaAllocationFailed(
+        bodyArena_, server_->clientContentLength(), rawSource ? sourceCeiling : kMaxBodyBytes);
+    bodyArena_.release();
+    if (allocationFailed) {
+      sendError(507, "insufficientStorage", "not enough memory");
+    } else if (rawSource) {
       sendJson(507, api::errorJson("insufficientStorage", sourceTooLargeMessage(sourceCeiling),
                                    "source"));
     } else {
@@ -164,24 +165,8 @@ bool HttpApiServer::takeBody(Request& req) {
     }
     return true;
   }
-  if (arena.state() != BodyArena::State::Idle) {
-    const std::string_view received = arena.view();
-    if (!received.empty()) {
-      // Refuse instead of fragmenting: the copy needs one contiguous block, plus margin for
-      // whatever parsing and dispatch will allocate on top of it.
-      if (received.size() > 15 &&
-          heap_caps_get_largest_free_block(scriptBufferHeapCaps()) <
-              received.size() + kBodyCopyMarginBytes) {
-        arena.reset();
-        if (rawSource) arena.release();
-        sendError(507, "insufficientStorage",
-                  "not enough memory");
-        return true;
-      }
-      req.body.assign(received.data(), received.size());
-    }
-    arena.reset();
-    if (rawSource) arena.release();
+  if (bodyArena_.state() != BodyArena::State::Idle) {
+    req.body = bodyArena_.take();
     return false;
   }
   if (server_->hasArg("plain")) {
