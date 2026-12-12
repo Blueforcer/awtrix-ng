@@ -66,8 +66,6 @@ namespace {
 // heap budget instead, measured at RAW_START.
 constexpr std::size_t kMaxBodyBytes = 8192;
 
-constexpr int kArenaBodyThresholdBytes = 2048;
-
 // Kept short while a raw body streams in: the whole device runs on one loop, so a stalled uploader
 // must not hold it for seconds.
 constexpr unsigned long kRawBodyIdleTimeoutMs = 500;
@@ -98,11 +96,9 @@ class HttpApiServer::BodyHandler : public RequestHandler {
   bool canHandle(HTTPMethod m, String uri) override {
     return (m == HTTP_POST || m == HTTP_PUT || m == HTTP_PATCH) && uri.startsWith("/api/");
   }
-  // Raw into the arena: bodies above kArenaBodyThresholdBytes and every form-encoded body.
-  bool canRaw(String) override {
-    return srv_.server_->clientContentLength() > kArenaBodyThresholdBytes ||
-           srv_.server_->header("Content-Type").startsWith("application/x-www-form-urlencoded");
-  }
+  // Every body with a declared length goes to the arena, so it is in memory once. WebServer's own
+  // read copies it into a growing buffer and then into arg("plain").
+  bool canRaw(String) override { return srv_.server_->clientContentLength() > 0; }
   void raw(WebServer& server, String uri, HTTPRaw& raw) override {
     srv_.collectBody(server, uri, raw);
   }
