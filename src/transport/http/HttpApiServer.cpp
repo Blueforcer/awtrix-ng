@@ -62,11 +62,9 @@
 namespace awtrix {
 
 namespace {
-// Permanent arena for ordinary API bodies. Script sources are far larger and get their own arena
-// that is allocated per request and released again.
+// Ceiling for ordinary API bodies. Script sources are far larger and take theirs from the script
+// heap budget instead, measured at RAW_START.
 constexpr std::size_t kMaxBodyBytes = 8192;
-
-constexpr int kArenaBodyThresholdBytes = 2048;
 
 // Kept short while a raw body streams in: the whole device runs on one loop, so a stalled uploader
 // must not hold it for seconds.
@@ -76,7 +74,14 @@ constexpr unsigned long kClientIdleTimeoutMs = 5000;
 
 constexpr unsigned long kSilentClientGraceMs = 50;
 
-constexpr std::size_t kBodyCopyMarginBytes = 4 * 1024;
+// Left free beside a body for the route that acts on it.
+constexpr std::size_t kBodyDispatchMarginBytes = 4 * 1024;
+
+// The largest body the heap can take now and still leave kBodyDispatchMarginBytes beside it.
+std::size_t bodyRoom() {
+  const std::size_t largest = heap_caps_get_largest_free_block(scriptBufferHeapCaps());
+  return largest > kBodyDispatchMarginBytes ? largest - kBodyDispatchMarginBytes : 0;
+}
 
 constexpr std::size_t kListBatchBytes = 1024;
 constexpr std::size_t kListEntryReserveBytes = 128;
@@ -91,11 +96,9 @@ class HttpApiServer::BodyHandler : public RequestHandler {
   bool canHandle(HTTPMethod m, String uri) override {
     return (m == HTTP_POST || m == HTTP_PUT || m == HTTP_PATCH) && uri.startsWith("/api/");
   }
-  // Raw into the arena: bodies above kArenaBodyThresholdBytes and every form-encoded body.
-  bool canRaw(String) override {
-    return srv_.server_->clientContentLength() > kArenaBodyThresholdBytes ||
-           srv_.server_->header("Content-Type").startsWith("application/x-www-form-urlencoded");
-  }
+  // Every body with a declared length goes to the arena, so it is in memory once. WebServer's own
+  // read copies it into a growing buffer and then into arg("plain").
+  bool canRaw(String) override { return srv_.server_->clientContentLength() > 0; }
   void raw(WebServer& server, String uri, HTTPRaw& raw) override {
     srv_.collectBody(server, uri, raw);
   }
@@ -169,24 +172,20 @@ void HttpApiServer::begin(uint16_t port, CoreEngine& engine, IBoard& board, Canv
   server_->addHandler(new UploadHandler(*this));
   server_->addHandler(new BodyHandler(*this));
   server_->onNotFound([this]() { dispatch(); });
-  if (!bodyArena_.init(kMaxBodyBytes))
-    logf("http: body arena allocation failed; body-carrying requests will be refused");
   server_->begin();
 }
 
 #include "transport/http/HttpAssetUploads.inc"
 void HttpApiServer::dropRawBody() {
-  bodyArena_.reset();
-  sourceArena_.release();
+  bodyArena_.release();
 }
 
-// Called by WebServer for every raw-body chunk. Script sources use a second arena that is
-// allocated at RAW_START and released again on completion, since it dwarfs the fixed body arena.
+// Called by WebServer for every raw-body chunk. Each body gets a buffer of its own declared size at
+// RAW_START, released again once takeBody() or dropRawBody() is done with it.
 void HttpApiServer::collectBody(WebServer& server, const String& uri, HTTPRaw& raw) {
   const std::string method = methodName(server.method());
   const std::string path = uri.c_str();
   const bool rawSource = api::isRawBodyWrite(method, path);
-  BodyArena& arena = rawSource ? sourceArena_ : bodyArena_;
   switch (raw.status) {
     case RAW_START:
       static_cast<RawWebServer&>(server).setRawReadTimeout(kRawBodyIdleTimeoutMs);
@@ -195,33 +194,31 @@ void HttpApiServer::collectBody(WebServer& server, const String& uri, HTTPRaw& r
             server.header(api::kMethodOverrideHeader).c_str());
         if (provisioningVerdict(resolved.method, path, {}, !resolved.error) !=
             provisioning::Verdict::Allow) {
-          if (rawSource) arena.release();
-          else arena.reset();
+          bodyArena_.release();
           return;
         }
       }
-      // A small script must not pay for the whole heap ceiling up front: this arena is alive
-      // at the same time as the source copy and the install reserve. Read once, into a member,
+      // A small script must not pay for the whole heap ceiling up front: its buffer becomes the
+      // source the install works from, alongside the install reserve. Read once, into a member,
       // so takeBody() can report it later without re-measuring a heap the upload has since spent.
       if (rawSource) {
         sourceCeiling_ = script::heap::growthBudget();
-        openSourceArena(arena, server.clientContentLength(), sourceCeiling_);
+        openArena(bodyArena_, server.clientContentLength(), sourceCeiling_, bodyRoom());
       } else {
-        arena.open(kMaxBodyBytes);
+        openArena(bodyArena_, server.clientContentLength(), kMaxBodyBytes, bodyRoom());
       }
       return;
     case RAW_WRITE:
-      arena.append(raw.buf, raw.currentSize);
+      bodyArena_.append(raw.buf, raw.currentSize);
       return;
     case RAW_END:
       static_cast<RawWebServer&>(server).setRawReadTimeout(kClientIdleTimeoutMs);
-      arena.finish();
+      bodyArena_.finish();
       return;
     case RAW_ABORTED:
     default:
       static_cast<RawWebServer&>(server).setRawReadTimeout(kClientIdleTimeoutMs);
-      if (rawSource) arena.release();
-      else arena.reset();
+      bodyArena_.release();
       return;
   }
 }

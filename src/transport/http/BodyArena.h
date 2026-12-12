@@ -2,9 +2,9 @@
 
 #include <cstddef>
 #include <cstring>
-#include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace awtrix {
 
@@ -17,15 +17,16 @@ class BodyArena {
  public:
   enum class State { Idle, Open, Done, Overflow };
 
-  bool init(std::size_t capacity) {
-    buf_.reset(new (std::nothrow) char[capacity]);
-    capacity_ = buf_ ? capacity : 0;
+  // With exceptions off, an allocation that fails here aborts; openArena() checks for room first.
+  void init(std::size_t capacity) {
+    buf_.resize(capacity);
+    capacity_ = capacity;
+    ready_ = true;
     state_ = State::Idle;
     size_ = 0;
-    return buf_ != nullptr;
   }
 
-  bool ready() const { return buf_ != nullptr; }
+  bool ready() const { return ready_; }
   std::size_t capacity() const { return capacity_; }
   State state() const { return state_; }
 
@@ -34,7 +35,7 @@ class BodyArena {
   void open(std::size_t cap) {
     cap_ = cap < capacity_ ? cap : capacity_;
     size_ = 0;
-    state_ = buf_ ? State::Open : State::Overflow;
+    state_ = ready_ ? State::Open : State::Overflow;
   }
 
   void append(const void* data, std::size_t len) {
@@ -44,7 +45,7 @@ class BodyArena {
       size_ = 0;
       return;
     }
-    std::memcpy(buf_.get() + size_, data, len);
+    std::memcpy(&buf_[size_], data, len);
     size_ += len;
   }
 
@@ -52,13 +53,9 @@ class BodyArena {
     if (state_ == State::Open) state_ = State::Done;
   }
 
-  void reset() {
-    size_ = 0;
-    state_ = State::Idle;
-  }
-
   void release() {
-    buf_.reset();
+    std::string().swap(buf_);
+    ready_ = false;
     capacity_ = 0;
     cap_ = 0;
     size_ = 0;
@@ -66,33 +63,54 @@ class BodyArena {
   }
 
   std::string_view view() const {
-    return state_ == State::Done ? std::string_view(buf_.get(), size_) : std::string_view();
+    return state_ == State::Done ? std::string_view(buf_.data(), size_) : std::string_view();
+  }
+
+  // Hands the received body over in the buffer it arrived in, and leaves the arena released.
+  std::string take() {
+    std::string body;
+    if (state_ == State::Done) {
+      buf_.resize(size_);
+      body = std::move(buf_);
+    }
+    release();
+    return body;
   }
 
  private:
-  std::unique_ptr<char[]> buf_;
+  std::string buf_;
+  bool ready_ = false;
   std::size_t capacity_ = 0;
   std::size_t cap_ = 0;
   std::size_t size_ = 0;
   State state_ = State::Idle;
 };
 
-// RAW_START's allocation policy for a raw script-source upload against a live ceiling: a declared
-// length within it gets one fixed allocation of exactly that size, so a short script pays for a
-// short script. A length past the ceiling gets no allocation, so an upload that could never fit
-// never touches the heap; it is left Overflow, which is what takeBody() answers 507 on.
+// RAW_START's allocation policy for a raw body against its ceiling: a declared length within it
+// gets one fixed allocation of exactly that size, so a short body pays for a short body. A length
+// past the ceiling, or past the room the heap has for it, gets no allocation; it is left Overflow,
+// which takeBody() answers with 413 or 507.
 //
 // No length at all is not a refusal for room -- WebServer then reads no body either, so there is
 // nothing here to turn away. The arena is left Idle and the request goes on to be answered as
 // the empty body it is.
-inline void openSourceArena(BodyArena& arena, int declaredContentLength, std::size_t ceiling) {
+inline void openArena(BodyArena& arena, int declaredContentLength, std::size_t ceiling,
+                      std::size_t room) {
   // Released before either decision, since an arena reused on the same connection may still be
   // holding the previous request's buffer, and both branches below must start from nothing.
   arena.release();
   if (declaredContentLength <= 0) return;
-  if (static_cast<std::size_t>(declaredContentLength) <= ceiling)
-    arena.init(static_cast<std::size_t>(declaredContentLength));
+  const auto declared = static_cast<std::size_t>(declaredContentLength);
+  if (declared <= ceiling && declared <= room) arena.init(declared);
   arena.open(ceiling);
+}
+
+// Overflow with no buffer behind a length the ceiling allowed: the heap had no room for it,
+// which is a 507, not the client's 413.
+inline bool arenaAllocationFailed(const BodyArena& arena, int declaredContentLength,
+                                  std::size_t ceiling) {
+  return arena.state() == BodyArena::State::Overflow && !arena.ready() &&
+         declaredContentLength > 0 && static_cast<std::size_t>(declaredContentLength) <= ceiling;
 }
 
 // A raw-source body's ceiling depends on how it arrived. One the arena took charge of had its

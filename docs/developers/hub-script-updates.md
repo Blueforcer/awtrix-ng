@@ -63,7 +63,7 @@ Internally:
   interleave. `expected_source` is compared with the stored source; a mismatch answers 409.
 - `expected_source: null` creates a separate copy only when no script of that name exists. A new
   install that fails is removed again.
-- The request is read into the script source arena, which is sized from the request's
+- The request is read into the request-body arena, which is sized from the request's
   `Content-Length`. Old and new source together must fit the device's current memory budget.
 - The old source stays on disk until the new one loads. If the new script fails to compile or its
   `setup()` fails, the old source is reinstalled with its previous settings.
