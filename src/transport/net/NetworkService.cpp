@@ -67,6 +67,8 @@ void NetworkService::begin(const DeviceConfig& cfg, net::LinkStatus& status, boo
   hostname_ = net::effectiveHostname(cfg.hostname, WiFi.macAddress().c_str());
   WiFi.persistent(true);
   WiFi.setHostname(hostname_.c_str());
+  // STA_START reapplies Arduino's cached sleep mode, which can undo the driver setting below.
+  WiFi.setSleep(false);
   WiFi.mode(WIFI_STA);
   // Widest legal channel set (1-13) so an AP on 12 or 13 is visible; the regulatory domain is
   // corrected from the AP's country IE once we associate.
@@ -155,6 +157,11 @@ void NetworkService::tick(uint32_t nowMs) {
     WiFi.reconnect();
     net::noteWifiRetry(*status_, kCheckMs);
     return;
+  }
+  // Check the live mode on the existing five-second tick, including after a reconnect.
+  wifi_ps_type_t ps;
+  if (esp_wifi_get_ps(&ps) == ESP_OK && ps != WIFI_PS_NONE) {
+    if (esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK) logf("wifi: cannot disable modem sleep");
   }
   roamIfWeak(nowMs);
 }
